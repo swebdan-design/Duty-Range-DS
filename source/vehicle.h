@@ -21,7 +21,7 @@ typedef struct {
     const CarSpec *c; float x, z, yaw, vx, vy, r, steer, wheel;          // steering-wheel angle in rad, + is right
     float thr, brk, rpm, shiftT, ax, ay, mu, grade;
     float useF, useR;                                   // share of available grip in use, front and rear
-    int gear; bool reverse, esc, absOn, escOn, tcOn; float absPh;
+    int gear; bool reverse, esc, absOn, escOn, tcOn; float absPh; float in, holdT; bool drift; // in: smoothed steering request of the arcade model
 } Vehicle;
 static const float gearR[8] = { 5.0f, 3.2f, 2.143f, 1.72f, 1.314f, 1.f, .822f, .64f };
 static float vclamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -78,4 +78,49 @@ static void vehStep(Vehicle *v, float dt, float thr, float brk) {
     } else { v->vx += (ax + v->vy * v->r) * dt; v->vy += (ay - v->vx * v->r) * dt; v->r += (c_->a * (Fyf * c + Fxf * s) - c_->b * Fyr + Mz) / c_->iz * dt; }
     v->ax += (ax - v->ax) * vclamp(dt * 10, 0, 1); v->ay += (ay - v->ay) * vclamp(dt * 10, 0, 1);  // body takes time to load the tyres
     v->yaw += v->r * dt; float sn = sinf(v->yaw), cs = cosf(v->yaw); v->x += (v->vx * sn + v->vy * cs) * dt; v->z += (v->vx * cs - v->vy * sn) * dt;
+}
+// Arcade model: the car goes where it is pointed. Yaw rate follows the steering directly, sideways speed bleeds off, gas and brake together in a bend starts a drift.
+// in: steering -1..1, roadK: curvature under the car, e: heading error to the road. The road pulls gently on the nose so a D-pad is enough.
+static const struct { float acc, vmax, grip; } arc[3] = { { 9.2f, 69, 1 }, { 9.6f, 66, .92f }, { 8.2f, 65, 1.04f } };
+#ifndef SIDE
+#define SIDE 6.f    // fastest sideways move in a held turn, m/s
+#define RA .24f    // seconds to turn the wheel, and how much that grows with speed
+#define RB .001f
+#define SLOW .25f  // how quickly a held button goes from a nudge to full lock
+#define BACK 7.f    // how eagerly the nose straightens when you let go
+#endif
+static void arcStep(Vehicle *v, float dt, bool go, bool br, float in, float roadK, float e) {
+    const int w_ = v->c - specs; float sp = fabsf(v->vx), rate = in == 0 || in * v->in < 0 ? 9 : 1 / (RA + RB * sp), vx0 = v->vx; bool both = go && br; if (fabsf(in) > .995f && in * v->in > 0 && fabsf(v->in) > .4f && sp > 9 && !both) rate *= SLOW; if (in != 0 && fabsf(in) <= .995f) rate = 9;   // a tap nudges, a held button builds to full lock (the stylus is already proportional, so it answers at once)
+    v->in += vclamp(in - v->in, -rate * dt, rate * dt);
+    float hold = .5f + .5f * v->mu, grip = 22 * hold * arc[w_].grip, a = 0;                                                       // rain costs a little, not the car
+    if (v->reverse && go && v->vx > -.5f) v->reverse = false;
+    if (!v->drift) v->drift = both && !v->reverse && fabsf(v->in) > .35f && sp > 13; else if (fabsf(v->in) < .15f || sp < 9 || !go) v->drift = false;
+    // steering
+    float w = fminf(fminf(sp / 5.5f, 1.05f), grip / (sp + .1f)); if (v->drift) w *= 1.45f; float want = v->in * w * (v->vx < 0 ? -1 : 1);
+    if (v->vx > 3 && fabsf(e) < 1.f) {
+        float far = fminf(SIDE / (sp + .1f), .3f) * fabsf(v->in) + .001f, fade = vclamp((sp - 5) / 5, 0, 1), lim_ = fminf(1.4f, grip / sp); if (v->drift) far = .55f * fabsf(v->in); if (v->in * e > 0) want *= 1 - fade * vclamp(fabsf(e) / far, 0, 1);   // the faster you go, the less the nose may swing off the road
+        want += roadK * v->vx * (v->drift ? .3f : .8f) - vclamp(e * BACK, -lim_, lim_) * (v->in * e < 0 ? .8f : vclamp(1 - fabsf(v->in) * 2, 0, 1));   // steering back the other way is quicker still
+                                                                   // let go and it straightens up
+    }
+    v->r += (want - v->r) * vclamp(dt * (v->drift ? 8 : 13), 0, 1); float d = v->r * dt; v->yaw += d;
+    // the old direction of travel, seen from the new heading; tyres then pull it back into line without costing much speed
+    float vy = v->vy - v->vx * d, tot = sqrtf(v->vx * v->vx + v->vy * v->vy); vy -= vy * vclamp((v->drift ? 2.3f : 10 * hold) * dt, 0, 1); if (fabsf(vy) > tot) vy = 0; v->vy = vy; v->vx = copysignf(sqrtf(tot * tot - vy * vy), v->vx);
+    // pedals
+    float q = v->vx / arc[w_].vmax, lim = 1 - q * q; if (lim < 0) lim = 0;
+    if (v->reverse) { if (br) a = v->vx > -9 ? -6 : 0; else if (go) a = 16; else a = v->vx < -.1f ? 3 : 0; }
+    else if (v->drift) a = arc[w_].acc * lim * .7f - 2.2f;
+    else if (br) a = -16 * hold;
+    else if (go) a = arc[w_].acc * lim * (.6f + .4f * hold);
+    else a = -1.6f - .035f * sp;
+    a -= G_ * v->grade * .35f; float n = v->vx + a * dt;
+    if (!v->reverse && n < 0) { n = 0; } if (v->reverse && !br && n > 0) n = 0;
+    v->holdT = !v->reverse && br && !go && n < .3f ? v->holdT + dt : 0; if (v->holdT > .25f) v->reverse = true;                                        // keep braking at a standstill to back up
+    v->vx = n; float sn = sinf(v->yaw), cs = cosf(v->yaw); v->x += (v->vx * sn + v->vy * cs) * dt; v->z += (v->vx * cs - v->vy * sn) * dt;
+    // what the gauges, sounds and camera read
+    bool gas = v->reverse ? br : go; v->thr += vclamp((gas && (v->reverse || v->drift || !br)) - v->thr, -7 * dt, 7 * dt); v->brk += vclamp((v->reverse ? go : br) - v->brk, -9 * dt, 9 * dt);
+    float ratio = (v->reverse ? 3.7f : gearR[v->gear]) * v->c->fd, rpm = fabsf(v->vx) / v->c->rw * ratio * 9.549f, up = v->c->redline * (.62f + .3f * v->thr), dn = v->c->redline * (.26f + .2f * v->thr);
+    if (v->shiftT > 0) v->shiftT -= dt; else if (!v->reverse) { if (v->gear < 7 && rpm > up) v->gear++, v->shiftT = .18f; else if (v->gear > 0 && rpm < dn) v->gear--, v->shiftT = .12f; }
+    float idle = 800 + v->thr * 1400; if (rpm < idle) rpm = idle; v->rpm += (rpm - v->rpm) * vclamp(dt * 12, 0, 1);
+    float slip = fabsf(v->vy) / (sp + 3); v->useF = br && sp > 8 && !v->reverse ? .98f : .5f; v->useR = v->drift ? 1.2f : slip > .09f ? 1.f : .5f; v->absOn = v->escOn = v->tcOn = false; v->wheel = v->in * 1.5f + v->r * .6f; v->steer = v->wheel / 14.5f;
+    v->ax += ((v->vx - vx0) / dt - v->ax) * vclamp(dt * 10, 0, 1); v->ay += (v->vx * v->r - v->ay) * vclamp(dt * 10, 0, 1);
 }

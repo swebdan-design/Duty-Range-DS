@@ -21,6 +21,9 @@ The magazine, chamber, slide lock and striker are tracked separately. Racking a 
 with the magazine out, and an empty gun locks open. Pointing outside the safe arc costs points.
 
 ## Driving
+Two handling models. **Arcade** (default) points the car where you steer: yaw follows the input, sideways slip bleeds off, the nose may only swing so far
+from the road at speed and straightens when you let go. **Simulator** is the physical model below.
+
 Tyre grip shared between braking, driving and cornering, weight transfer, gears, ESC, wet roads and grass. Each car has its own mass, torque
 curve and drivetrain. A pursuit ends well by stopping the offender behind road spikes **or** by terminating it. Ignoring an order to terminate,
 or crashing, scores zero.

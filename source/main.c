@@ -116,7 +116,7 @@ static void say(const char *s, float t, int c) { snprintf(msg, sizeof msg, "%s",
 
 // ---------------------------------------------------------------- aiming
 float aimX, aimY; static float recP, recV, recYaw, recYV, raise_, fov = 46, flash, swayT, holdT, misX, misY, camX, camY, muzX, muzY;
-bool pen; static bool penWas; static touchPosition tp; static int lastPx, lastPy; static float tgtX, tgtY, slideAnim, smokeT = 9, caseT = 9;
+bool pen; static float upT, trigQ; static bool penWas; static touchPosition tp; static int lastPx, lastPy; static float tgtX, tgtY, slideAnim, smokeT = 9, caseT = 9;
 
 static int nearCar(void);
 static bool walkCam(void);
@@ -187,7 +187,7 @@ static void resolveShot(void) {
     if (bi >= 0) figHit(&fig[bi], zone);
 }
 static void trigger(void) {
-    if (weaponView || !pen || raise_ < .75f) return;                       // finger off the trigger unless on sights
+    if (weaponView) return; if (upT <= 0 || raise_ < .6f) { if (pen) trigQ = .25f; return; }   // finger off the trigger unless on sights; a press while the gun comes up counts as soon as it is there
     if (W.locked || W.slide > 1 || !W.cocked) { SND(tick, 60, 64); return; } // dead trigger
     if (!W.chamber || W.dud) { SND(dry, 110, 64); W.cocked = false; say(W.dud ? "CLICK - TAP, RACK, REASSESS" : "CLICK - CHAMBER EMPTY", 2.5f, 0);
         if (mode == M_RELOAD && relStart < 0) relStart = clockT; return; }
@@ -201,7 +201,7 @@ static void trigger(void) {
     if (!W.chamber) { if (W.magIn) { W.locked = true; W.slide = 0; say(!D->pistol ? "BOLT LOCKED - RELOAD" : W.type == NANA ? "OUT OF FRUIT - RELOAD" : "SLIDE LOCKED - RELOAD", 2.5f, 0); if (mode == M_RELOAD) relStart = clockT; } }
 }
 static void doChallenge(void);
-static bool assist = true; static int menuPage, menuCur, helpPage; // assisted driving; front page / range page / help, and the D-pad cursor
+static bool arcade = true; static int menuPage, menuCur, helpPage; // arcade or simulator handling; front page / range page / help, and the D-pad cursor
 static int carSel; // which patrol car
 static const float YC[3] = { 3.2f, 7.4f, -4.6f };
 #define YCZ -13.f
@@ -228,14 +228,15 @@ static void updateAim(void) {
         else if ((mode == M_JUDGE || mode == M_HOUSE) && tp.px < 92) { onTab = true; doChallenge(); }
     }
     if (onTab) pen = false;
-    if (pen && penWas) { float s = .0021f * fov / 27; float dx = tp.px - lastPx, dy = tp.py - lastPy; if (walkCam()) dx *= clampf(.7f + fabsf(dx) * .16f, 1, 3.2f); tgtX += dx * s; tgtY -= dy * s; }
+    // 1:1 for fine work, further for quick flicks; a jump no hand can make is a bad sample, not a movement
+    float s = .0021f * fov / 27, dx = 0, dy = 0; if (pen && penWas) { dx = tp.px - lastPx; dy = tp.py - lastPy; float d = sqrtf(dx * dx + dy * dy); s *= d > 90 ? 0 : 1 + clampf((d - 3) * .16f, 0, walkCam() ? 2.2f : 1.4f); tgtX += dx * s; tgtY -= dy * s; }
     if (pen) { lastPx = tp.px; lastPy = tp.py; }
     if (!walkCam()) tgtX = clampf(tgtX, -.42f, .42f); tgtY = clampf(tgtY, walkCam() ? -.6f : -.22f, walkCam() ? .4f : .16f);
-    float ox = aimX, oy = aimY; aimX += (tgtX - aimX) * .38f; aimY += (tgtY - aimY) * .38f;
+    float ox = aimX, oy = aimY; float k = clampf(.55f + (fabsf(tgtX - aimX) + fabsf(tgtY - aimY)) * 25, 0, .9f); aimX += (tgtX - aimX) * k; aimY += (tgtY - aimY) * k;   // only smooths the last pixel or two of jitter
     float vx = aimX - ox, vy = aimY - oy, sp = fabsf(vx) + fabsf(vy);
-    misX += (-vx * 170 - misX) * .16f; misY += (vy * 170 - misY) * .16f;   // sights lag behind fast movement
-    raise_ = clampf(raise_ + (pen ? 4.5f : -4.f) * DT, 0, 1);
-    float want = pen ? focusFov() : 46; fov += (want - fov) * .16f;
+    misX += (-vx * 90 - misX) * .3f; misY += (vy * 90 - misY) * .3f;   // sights lag behind fast movement
+    upT = weaponView ? 0 : pen ? .5f : fmaxf(0, upT - DT); raise_ = clampf(raise_ + (upT > 0 ? 10 : -4.f) * DT, 0, 1);   // stays up between strokes
+    float want = upT > 0 ? focusFov() : 46; fov += (want - fov) * .2f;
     recV -= (2 * D->damp * recV + D->damp * D->damp * recP) * DT; recP += recV * DT;
     recYV -= (2 * D->damp * recYV + D->damp * D->damp * recYaw) * DT; recYaw += recYV * DT;
     holdT = pen && sp < .0008f ? holdT + DT : 0; swayT += DT;
@@ -243,12 +244,12 @@ static void updateAim(void) {
     float sx = a * (sinf(swayT * 1.7f) * .6f + sinf(swayT * 4.3f + 1) * .3f + sinf(swayT * 9.1f) * .12f), sy = a * (sinf(swayT * 1.3f + 2) * .7f + sinf(swayT * 3.7f) * .3f + sinf(swayT * 8.3f) * .12f);
     muzX = aimX + sx + recYaw; muzY = aimY + sy + recP;
     float ppr = 96 / tanf(fov * PI / 360);
-    if (walkCam()) camX += (aimX - camX) * .22f; else camX = aimX * .8f + recYaw * .35f;
+    if (walkCam()) camX += (aimX - camX) * .7f; else camX = aimX * .8f + recYaw * .35f;
     camY = aimY * .8f + recP * .35f;
     if (D->pistol) { muzX += -misX * 1.2f / ppr; muzY += misY * 1.2f / ppr; } // misaligned irons throw the shot; a red dot does not care
     flash = clampf(flash - .34f, 0, 1); slideAnim = clampf(slideAnim - .22f, 0, 1); smokeT += DT; caseT += DT;
     if (penWas && !pen && !weaponView && (W.locked || !W.cocked || !W.chamber)) weaponView = true; // empty: bring the gun into the workspace
-    penWas = pen;
+    penWas = pen; if (trigQ > 0) { trigQ -= DT; if (raise_ >= .6f && upT > 0) { trigQ = 0; trigger(); } }
 }
 
 // ---------------------------------------------------------------- touch-screen weapon handling
@@ -326,14 +327,19 @@ static void startMode(int m) {
     if (wepSel >= NWEP) wepSel = 0; mode = m; state = PLAY; stage = score = shots = hits = heads = penalties = nhole = stageShots = 0; clockT = 0; paused = false; lastPts = -1; msgT = 0;
     judged = good = wrong = missed = reactN = relN = 0; reactSum = relSum = relBest = relLast = 0; relStart = -1; forceDud = false; clearFigs(); falling = false; ejY = 999; drag = 0; tapMag = false;
     freshWeapon(false); if (m == M_RELOAD) W.spare[0] = 3, W.spare[1] = 2;
-    aimX = aimY = tgtX = 0; tgtY = -.03f; weaponView = true; penWas = pen = false; targetTurn = 1; targetFace = false; eyeX = eyeZ = camX = camY = moveK = 0; taken = 0; hurtT = 0; if (m == M_HOUSE) setupHouse(); targetDist = targetGoal = m == M_QUAL ? quals[0].dist[wepSel] : 7; setPhase(PH_LOAD);
+    aimX = aimY = tgtX = 0; tgtY = -.03f; weaponView = true; penWas = pen = false; upT = trigQ = 0; targetTurn = 1; targetFace = false; eyeX = eyeZ = camX = camY = moveK = 0; taken = 0; hurtT = 0; if (m == M_HOUSE) setupHouse(); targetDist = targetGoal = m == M_QUAL ? quals[0].dist[wepSel] : 7; setPhase(PH_LOAD);
     if (m == M_LANE) targetDist = targetGoal = 15; // the footage's default lane distance
 }
 static void finish(void) { state = RESULT; phT = 0; weaponView = false; targetFace = false; int v = mode == M_RELOAD ? (relN ? (int)(relSum / relN * 100) : 0) : score; if (joke()) return; int *b = &best[wepSel][mode];
     if (mode == M_RELOAD ? (v && (!*b || v < *b)) : v > *b) *b = v; targetFace = false; }
+static bool inView(float x, float z) { // can the shooter see the middle of someone standing here, or is a barricade in the way?
+    for (int i = 0; i < 5; i++) if (barr[i].z < z && fabsf(eyeX + (x - eyeX) * (barr[i].z - eyeZ) / (z - eyeZ) - barr[i].x) < BW + .03f) return false; return true; }
 static void spawn(int kind, int b, float life) {
     for (int i = 0; i < NF; i++) if (!fig[i].on) { Fig *f = &fig[i]; memset(f, 0, sizeof *f); f->on = true; f->kind = kind; f->threat = kind <= P_ONEHAND; f->life = life; f->turn = 1;
-        float side = barr[b].x > 1.5f ? -1 : barr[b].x < -1.5f ? 1 : rnd() < .5f ? -1 : 1; f->x = barr[b].x + side * (BW + .24f - (rnd() < .4f ? .18f : 0)); f->z = barr[b].z + .5f; SND(turn, 90, 64); return; }
+        float side = barr[b].x > 1.5f ? -1 : barr[b].x < -1.5f ? 1 : rnd() < .5f ? -1 : 1; f->z = barr[b].z + .5f;
+        float o = BW + .24f - (rnd() < .4f ? .18f : 0); const float off[6] = { side * o, side * (BW + .24f), -side * o, -side * (BW + .24f), side * 1.2f, -side * 1.2f };
+        for (int j = 0; j < 6; j++) { f->x = barr[b].x + off[j]; if (fabsf(f->x) < 3.3f && inView(f->x, f->z)) break; }
+        for (float t = 0; t < 3.2f && !inView(f->x, f->z); t += .2f) { f->x = side * t; if (!inView(f->x, f->z)) f->x = -side * t; } SND(turn, 90, 64); return; }   // no gap at this barricade: any gap at that distance
 }
 static bool freeB(int b) { for (int i = 0; i < NF; i++) if (fig[i].on && fabsf(fig[i].z - barr[b].z - .5f) < .1f) return false; return true; }
 static int pickB(void) { for (int k = 0; k < 20; k++) { int b = (int)(rnd() * 5); if (freeB(b)) return b; } return -1; }
@@ -662,7 +668,7 @@ static void drawMenu(void) {
         static const char *t[] = { "SHOOT", "RELOAD", "DRIVE" }, *l[3][8] = {
             { "Hold the stylus down to aim", "L or R: fire", "D-pad (or A B X Y): walk", "SELECT: challenge / new target", "START: pause", "", "Practice Range: walk out the side", "door to reach the patrol cars" },
             { "Tap WEAPON to look at the gun", "1. Drag the old magazine out", "2. Drag a fresh one up into it", "3. Pull the slide back, let go", "Then tap SIGHTS to aim again", "", "3+1 means 3 in the magazine and", "1 ready to fire" },
-            { "R: accelerate     L: brake", "D-pad or on-screen wheel: steer", "L again when stopped: reverse", "", "Follow the orange tip on screen", "Keep the RISK bar low", "END IT is a good result too", "Simulator mode turns help off" } };
+            { "R: accelerate     L: brake", "D-pad or stylus: steer", "R + L in a bend: drift", "Hold L when stopped: reverse", "Follow the orange tip on screen", "Keep the RISK bar low", "END IT is a good result too", "Simulator mode: real physics" } };
         for (int i = 0; i < 3; i++) button(6 + i * 82, 4, 86 + i * 82, 28, t[i], i == helpPage ? C_BLUE : C_DARK, false);
         for (int i = 0; i < 8; i++) text(14, 38 + i * 14, l[helpPage][i], C_WHITE, false);
         button(68, 160, 188, 186, "BACK", C_DARK, true);
@@ -711,7 +717,7 @@ static void step(void) {
             else if (h) { int n = lockerOpen ? NWEP : GOLD; wepSel = (wepSel + h + n) % n; freshWeapon(false); SND(rackb, 90, 64); }
             else if (go >= 0) { menuCur = go; SND(tick, 100, 64); startMode(order[go]); } }
         else if (state == MENU) { if (h) helpPage = (helpPage + h + 3) % 3; if (t && y < 32) helpPage = x < 87 ? 0 : x < 169 ? 1 : 2; if (t || h) SND(tick, 100, 64); if (bk || ok || y > 154) { menuPage = 0; menuCur = 2; } }
-        else if (state == CARPICK) { if (v) carSel = (carSel + v + 3) % 3; for (int i = 0; i < 3; i++) if (in(x, y, 20, 20 + i * 29, 236, 48 + i * 29)) carSel = i; if (h) assist = !assist; if (in(x, y, 76, 106, 236, 130)) assist = x < 156; if (t || v || h) SND(tick, 100, 64);
+        else if (state == CARPICK) { if (v) carSel = (carSel + v + 3) % 3; for (int i = 0; i < 3; i++) if (in(x, y, 20, 20 + i * 29, 236, 48 + i * 29)) carSel = i; if (h) arcade = !arcade; if (in(x, y, 76, 106, 236, 130)) arcade = x < 156; if (t || v || h) SND(tick, 100, 64);
             if (bk || in(x, y, 0, 150, 124, 192)) { state = MENU; menuPage = 0; menuCur = 1; } else if (ok || y > 150) startDrive(); }
         else if (state == RESULT && phT > 1.2f) { bool l = y > 148; if (ok || l && x < 128) { SND(tick, 100, 64); if (mode == M_DRIVE) startDrive(); else startMode(mode); } else if (bk || l) { SND(tick, 100, 64); state = MENU; if (mode == M_DRIVE) menuPage = 0, menuCur = 1; } } }
     else updatePlay();

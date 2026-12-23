@@ -3,8 +3,8 @@
 import sys,os,math,collections
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from ds import *
-what,wep=sys.argv[1],int(sys.argv[2]);d=DS(shots=(sys.argv[3] if len(sys.argv)>3 else 'shots')+f'/{what}{wep}')
-M=dict(qual=0,house=1,judge=2,speed=3,reload=4,lane=5,abuse=5,yard=5,drive=6,driveterm=6,drivekeys=6,driveeasy=6,drivehard=6)[what];PLAY=2;RESULT=3;D={}
+what,wep=sys.argv[1],int(sys.argv[2]);d=DS(shots=(sys.argv[3] if len(sys.argv)>3 else 'shots')+f'/{what}{wep}')  # env PAUSE=n shifts the random seed (weather, traffic, road)
+M=dict(qual=0,house=1,judge=2,speed=3,reload=4,lane=5,abuse=5,yard=5,drive=6,driveterm=6,drivekeys=6,driveeasy=6,drivehard=6,stunt=6)[what];PLAY=2;RESULT=3;D={}
 FIRE=Keys.KEY_L
 def figs():
     r=[]
@@ -32,7 +32,7 @@ def shoot(yaw,pit): d.aim_to(yaw,pit,40);d.run(4);fire()
 def start():
     d.menu(M,wep);d.run(8);d.shot('00_load');service();print('loaded',d.W())
 def result(): d.up();d.run(50);d.shot('99_result');print(what,wep,'state',d.i('state'),'score',d.i('score'),'shots',d.i('shots'),'hits',d.i('hits'),'pen',d.i('penalties'),'frames',d.u32('frames'))
-if not what.startswith('drive'): start()
+if not what.startswith('drive') and what!='stunt': start()
 if what in('qual','reload'):
     n=0;last=-1
     for _ in range(2500):
@@ -46,16 +46,17 @@ if what in('qual','reload'):
         else: d.aim_to(0,p,5);d.run(5)
     result();assert d.i('state')==RESULT and d.i('score' if what=='qual' else 'hits')>=(240 if what=='qual' else 6)
 elif what in('judge','speed'):
-    k=0
-    for _ in range(3000):
+    k=0;t0=d.u32('frames')
+    while d.u32('frames')-t0<9000:
         if d.i('state')!=PLAY: break
         if not ok() and d.i('phase')==2: d.up();service()
         t=[f for f in figs() if f['threat'] and not f['done'] and f['turn']<.4]
         if t and d.i('phase')==2:
             f=t[0];r=math.atan2(f['x']-d.f('eyeX'),f['z']-d.f('eyeZ'));p=math.atan((1.26-1.62)/math.hypot(f['z'],f['x']))
-            d.aim_to(r,p,25,.004);k+=1
+            [(d.aim_to(r,p,25,.004),d.run(3)) for _ in range(2)];d.aim_to(r,p,10,.004);k+=1   # sights steady before the trigger
             if k in(2,6): d.shot(f'engage{k}')
-            fire()
+            h=d.i('hits');q=d.i('shots');z=d.f('aimX'),d.f('aimY'),d.f('muzX'),d.f('muzY');fire()
+            if d.i('hits')==h: print('   miss: wanted',round(r,3),round(p,3),'aim, muzzle',[round(v,3) for v in z],'fired',d.i('shots')-q,'pen',d.b('pen'),'at',(round(d.px),round(d.py)),'phase',d.i('phase'),'fig',f)
         else:
             if k==4 and figs(): d.shot('hold');k+=1
             d.aim_to(0,-.03,3);d.run(1)
@@ -140,8 +141,36 @@ elif what=='yard': # out the back door, across the yard, into the car
         raise AssertionError('stuck at %.1f %.1f'%(d.f('eyeX'),d.f('eyeZ')))
     walk(0,-2.2);d.shot('door');walk(0,-5.6);d.shot('outside');walk(0,-9);d.aim_to(math.pi*3-.0,.02,200,.05) if False else None
     walk(-1,-14);d.shot('yard');walk(1.3,-13);d.run(5);d.shot('atcar');d.up();d.run(4);d.tap(128,144);d.run(10);d.shot('incar');assert d.u32('dPhase')==0 and d.f('pS')<20 and d.i('mode')==6;print('drove off from the yard')
+elif what=='stunt':
+    # arcade handling on purpose badly driven: stylus steering, drift, ramming traffic, the fence, backing out
+    R,L,LT,RT=Keys.KEY_R,Keys.KEY_L,Keys.KEY_LEFT,Keys.KEY_RIGHT;on=set();base=d.sym['road'];hd=lambda i:struct.unpack('<f',bytes(d.e.memory.unsigned[base+i*40+24+j] for j in range(4)))[0]
+    def ks(*w):
+        for k in on-set(w): d.e.input.keypad_rm_key(keymask(k))
+        for k in set(w)-on: d.e.input.keypad_add_key(keymask(k))
+        on.clear();on.update(w)
+    d.menu(6,0);d.run(5);d.tap(128,33+29*wep);d.run(5);assert d.i('carSel')==wep%3;d.run(60);d.shot('pick');d.tap(180,168);print('car',d.i('carSel'));d.run(60);v=lambda:d.f('car',16)
+    lat=lambda:d.f('pLat')
+    # 1. stylus: hold it right of the hub, then left, then centre the car
+    ks(R);d.run(200);a=lat();d.touch(154,116);d.run(50);b=lat();d.shot('stylus');d.touch(94,116);[(d.run(10),print('  ',round(lat(),2),'steerIn',round(d.f('steerIn'),2),'yaw err',round(d.f('car',12)-hd(int(d.f('pS')//8)),3),'k',round(struct.unpack('<f',bytes(d.e.memory.unsigned[base+int(d.f('pS')//8)*40+28+j] for j in range(4)))[0],4))) for _ in range(6)];c=lat();d.up();print('stylus',round(a,1),round(b,1),round(c,1),'v',round(v()*3.6));assert b>a+.8 and c<b-.6
+    # 2. drift: gas and brake together while turning
+    d.run(40);best=0
+    for t in range(3):
+        ks(R,L,RT if lat()<0 else LT);sl=0
+        for q in range(9): d.run(5);sl=abs(math.degrees(math.atan2(d.f('car',20),v())));best=max(best,sl)
+        d.shot(f'drift{t}');ks(R);d.run(50)
+    print('drift angle',round(best),'v',round(v()*3.6),'lat',round(lat(),1));assert best>8 and v()>8
+    # 3. flat out in the wrong lane until something gives
+    n=0
+    while d.i('state')==PLAY and d.f('dmg')<1 and n<3000: ks(R,*([RT] if lat()<1.2 else [LT] if lat()>2.3 else []));d.run(4);n+=4
+    d.run(6);d.shot('hit');print('hit after',n,'dmg',round(d.f('dmg')),'v',round(v()*3.6),'state',d.i('state'));assert d.i('state')==PLAY and 1<=d.f('dmg')<100;d.run(60)
+    # 4. into the fence at speed: glance off and carry on
+    n=0
+    while abs(lat())<8.9 and n<900 and d.i('state')==PLAY: ks(R,LT);d.run(2);n+=2
+    d.shot('fence');d.run(60);print('fence lat',round(lat(),1),'v',round(v()*3.6),'dmg',round(d.f('dmg')),'yaw err',round(d.f('car',12)-hd(int(d.f('pS')//8)),2));assert d.i('state')==PLAY and v()>1.5
+    # 5. stop, keep holding the brake to back up, then drive off
+    ks(L);d.run(260);print('reverse v',round(v(),1));assert v()<-3;d.shot('reverse');ks(R);d.run(120);print('forward v',round(v(),1));assert v()>3
 elif what.startswith('drive'):
-    NC=7;arrows=set();keep=set();d.menu(6,0);d.run(5);d.tap(128,33+29*wep);d.tap(116 if what=='driveeasy' else 196,118);d.run(30);d.shot('00_pick');d.run(60);d.shot('00_pick2');d.run(80);d.shot('00_pick3');d.tap(180,168);d.run(5);print('car',d.i('mode'),wep);d.shot('00_start');held=set();TR=lambda i,o:struct.unpack('<f',bytes(d.e.memory.unsigned[d.sym['tr_']+i*28+o+j] for j in range(4)))[0]
+    NC=7;arrows=set();keep=set();d.menu(6,0);d.run(5);d.tap(128,33+29*wep);d.run(int(os.environ.get('PAUSE','0')));assert d.i('carSel')==wep%3;d.tap(116 if what=='driveeasy' else 196,118);d.run(30);d.shot('00_pick');d.run(60);d.shot('00_pick2');d.run(80);d.shot('00_pick3');d.tap(180,168);d.run(5);print('car',d.i('mode'),wep);d.shot('00_start');held=set();TR=lambda i,o:struct.unpack('<f',bytes(d.e.memory.unsigned[d.sym['tr_']+i*28+o+j] for j in range(4)))[0]
     def ks(want):
         for k in list(held):
             if k not in want: d.e.input.keypad_rm_key(keymask(k));held.discard(k)
@@ -184,14 +213,15 @@ elif what.startswith('drive'):
             for n in range(NC):
                 if d.b('tr_',n*28) and struct.unpack('b',bytes([d.b('tr_',n*28+24)]))[0]>0 and -8<TR(n,4)-s<60: tl=.3   # give pulled-over motorists room
         if what in('driveeasy','drivehard'):
-            hist.append((lat,vx,gap,bv,ph,s));L_,V_,G_,B_,P_,S_=hist[max(0,len(hist)-8)];want=L_-(-3.0 if P_==4 else -1.75)
+            hist.append((lat,vx,gap,bv,ph,s));L_,V_,G_,B_,P_,S_=hist[max(0,len(hist)-8)];near=P_==2 and any(d.b('tr_',n*28) and struct.unpack('b',bytes([d.b('tr_',n*28+24)]))[0]>0 and -8<TR(n,4)-s<60 for n in range(NC));want=L_-(-3.0 if P_==4 else -.3 if near else -1.75)
             if len(hist)>8: want+=(L_-hist[max(0,len(hist)-14)][0])*1.5
             K_=set() if abs(want)<(1.0 if P_!=4 else .5) else {Keys.KEY_LEFT} if want>0 else {Keys.KEY_RIGHT}
             if f%8==0: keep=K_
             if abs(lat)>4.6 and f%16==0: print('   wide',round(f/60,1),'s',round(s),'lat',round(lat,1),'v',round(vx,1),'ph',ph,'k',round(node(i,28),4),'keys',sorted(keep),'in',round(d.f('steerIn'),1),'wheel',round(d.f('car',32),1),'yawerr',round(d.f('car',12)-node(i,24),2))
             zl={0:60,1:40,2:80,3:110}[d.b('road',i*SZ+36)]/3.6
-            tv={0:zl*1.15,1:B_+(G_-28)*.3,2:max(1,min(B_+(G_-55)*.35,zl*1.5+5)),3:zl*.85,4:max(0,(G_-14)*.4)}[P_]
+            tv={0:zl*1.15,1:B_+(G_-28)*.3,2:max(1,min(B_+(G_-55)*.35,zl*1.5+5)),3:zl*.85,4:max(0,(G_-14)*.4)}[P_];tv=min(tv,slow)
             ks(keep|({Keys.KEY_R} if V_<tv else {Keys.KEY_L} if V_>tv+2.5 else set()));d.run(2);f+=2
+            if ph==2 and f%480==0: print('   chase',round(f/60),'gap',round(gap),'v',round(vx*3.6),'bad',round(bv*3.6),'target',round(tv*3.6),'traffic',round(slow*3.6),'zone',round(zl*3.6),'risk',round(d.f('risk')),'dmg',round(d.f('dmg')))
             for t in(600,2400,4000):
                 if f==t: d.shot(f't{t}')
             continue

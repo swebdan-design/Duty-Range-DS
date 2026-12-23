@@ -13,7 +13,7 @@ Vehicle car; Car tr_[NC], bad_; float pS, pLat; int pIdx;
 enum { D_PATROL, D_FOLLOW, D_PURSUIT, D_TERMINATE, D_STOPPED };
 int dPhase, dOutcome; float risk; static float dT, purT, hiT, termT, askT, offRoad, spikeS, nextAsk, stopT, crashT, camPitch, camRoll, lostT, followT, camP2;
 static float dV0, spikeT; bool lights, siren, wet; static bool called, spiked, spikesOK, steerDrag; static float steerA; static int asks, answered, nears, bumps; static float topKmh, stopGap; static float spawnCar;
-static float steerIn, wheelShow; static bool bendHelp;   // assisted driving: driver's steering request, what the drawn wheel shows
+static float steerIn, wheelShow, dmg;   // arcade handling: steering request, what the drawn wheel shows, damage in per cent
 static int sEng = -1, sSir = -1, sSkid = -1, sRoad = -1;
 enum { O_NONE, O_STOPPED, O_TERMINATED, O_POLAIR, O_LOST, O_CRASH, O_DISOBEY, O_OFFCRASH };
 static const char *outName[] = { "", "OFFENDER STOPPED", "PURSUIT TERMINATED SAFELY", "POLAIR HAS TAKEN OVER", "LOST SIGHT - TERMINATED", "PATROL CAR CRASHED", "FAILED TO TERMINATE", "OFFENDER CRASHED" };
@@ -40,7 +40,7 @@ static void startDrive(void) { SND(door, 110, 64);
     mode = M_DRIVE; state = PLAY; paused = false; score = shots = hits = penalties = 0; clockT = 0; msgT = 0; weaponView = false; phase = PH_LIVE; penWas = pen = false;
     scene = -1; buildRoad(); vehInit(&car, carSel); wet = rnd() < .4f; car.mu = wet ? .68f : 1.f; car.z = 4; car.x = -1.75f; pIdx = 0; locate();
     memset(tr_, 0, sizeof tr_); memset(&bad_, 0, sizeof bad_); dPhase = D_PATROL; dOutcome = 0; risk = dT = purT = hiT = termT = askT = offRoad = spikeS = nextAsk = stopT = crashT = lostT = followT = topKmh = camPitch = camRoll = 0; stopGap = -1;
-    steerIn = wheelShow = 0; lights = siren = called = spiked = spikesOK = steerDrag = false; asks = answered = nears = bumps = 0; spawnCar = 1; loopsOn(); vkg("VKG: Stolen white sedan, northbound. Locate.");
+    steerIn = wheelShow = dmg = 0; lights = siren = called = spiked = spikesOK = steerDrag = false; asks = answered = nears = bumps = 0; spawnCar = 1; loopsOn(); vkg("VKG: Stolen white sedan, northbound. Locate.");
 }
 static void endDrive(int o) {
     if (dOutcome) return; dOutcome = o; loopsOff(); state = RESULT; phT = 0; lights = siren = false; int s = 0;
@@ -59,20 +59,24 @@ static void doTerminate(void) { if (dPhase != D_PURSUIT) return; dPhase = D_TERM
 static bool laneClear(float s, float lat, float back, float fwd, const Car *me) {
     for (int i = 0; i < NC; i++) if (tr_[i].on && &tr_[i] != me && fabsf(tr_[i].lat - lat) < 2 && tr_[i].s > s - back && tr_[i].s < s + fwd) return false; return true; }
 static void npc(Car *c, float want, float acc, float brk) { c->v += clampf(want - c->v, -brk * DT, acc * DT); if (c->v < 0) c->v = 0; c->s += c->v * c->dir * DT; }
-static bool hitTest(Car *c) { float ds = c->s - pS, dl = c->lat - pLat; if (fabsf(ds) > 4.7f || fabsf(dl) > 1.85f) return false;
+static bool hitTest(Car *c) { if (c->h) return false; float ds = c->s - pS, dl = c->lat - pLat; if (fabsf(ds) > 4.7f || fabsf(dl) > 1.85f) return false;
     bool fresh = crashT <= 0; float along = car.vx * cosf(car.yaw - rlerp(pS, 3)), dv = fabsf(along - c->v * c->dir); if (fresh) SND(crash, 127, 64); crashT = .5f;
-    float ease = assist ? 1.6f : 1; if (dv > (fabsf(dl) < 1.35f ? 9 : 17) * ease || fabsf(dl) < .3f && dv > 7 * ease) { endDrive(O_CRASH); return true; }
+    if (arcade) { // knocks cost speed and damage, only a wreck ends the run
+        if (fresh) { dmg += fmaxf(0, dv - 3) * .9f; if (dmg >= 100) { endDrive(O_CRASH); return true; } }
+        if (!c->kind && dv > 5) { float sd = dl >= 0 ? 1 : -1; c->h = sd * (5 + dv * .14f); bumps++; char b[24]; snprintf(b, sizeof b, "DAMAGE %d%%", (int)dmg); say(b, 1.4f, 1); car.vx *= c->dir < 0 ? .5f : .72f; car.vy -= sd * 2.5f; return false; }
+    } else if (dv > (fabsf(dl) < 1.35f ? 9 : 17) || fabsf(dl) < .3f && dv > 7) { endDrive(O_CRASH); return true; }
     bumps += fresh; if (dv > 1 && fresh) say("CONTACT", 1.4f, 1); if (fabsf(ds) > 3.6f || fabsf(dl) < 1.2f) { bool ahead = ds > 0; float shift = (4.8f - fabsf(ds)) * (ahead ? -1 : 1); car.x += sinf(car.yaw) * shift; car.z += cosf(car.yaw) * shift; car.vx = c->dir > 0 ? c->v * .92f : 0; if (ahead) c->v += dv * .4f; } else { float sh = (dl > 0 ? -1 : 1) * .5f; car.x += cosf(car.yaw) * sh; car.z -= sinf(car.yaw) * sh; car.vy *= -.3f; }
     return false; }
 static void updateTraffic(void) {
     static int fr; fr++; spawnCar -= DT; int zone = road[pIdx].zone;
-    if (spawnCar <= 0) { spawnCar = (zone == Z_110 ? 2.6f : 1.5f) * (assist ? 1.5f : 1); for (int i = 0; i < NC; i++) if (!tr_[i].on) { Car *c = &tr_[i]; float s = pS + 235; if (s > (RN - 4) * RS || !laneClear(s, 1.75f, 25, 25, 0) || !laneClear(s, -1.75f, 25, 25, 0)) break;
-            memset(c, 0, sizeof *c); c->on = true; c->s = s; c->dir = rnd() < .55f ? -1 : 1; c->lat = c->dir > 0 ? -1.75f : 1.75f; c->v = c->want = limitAt(s) / 3.6f * (.85f + rnd() * .15f); c->col = 1 + (int)(rnd() * 5); break; } }
-    for (int i = 0; i < NC; i++) { Car *c = &tr_[i]; if (!c->on) continue; float w = limitAt(c->s) / 3.6f * .93f, home = c->dir > 0 ? -1.75f : 1.75f; float gap = 99;
+    if (spawnCar <= 0) { spawnCar = (zone == Z_110 ? 2.6f : 1.5f) * (arcade ? 1.4f : 1); for (int i = 0; i < NC; i++) if (!tr_[i].on) { Car *c = &tr_[i]; float s = pS + 235; if (s > (RN - 4) * RS || !laneClear(s, 1.75f, 25, 25, 0) || !laneClear(s, -1.75f, 25, 25, 0)) break;
+            memset(c, 0, sizeof *c); c->on = true; c->s = s; c->dir = rnd() < .55f ? -1 : 1; c->lat = c->dir > 0 ? -1.75f : 1.75f; c->v = limitAt(s) / 3.6f * (.85f + rnd() * .15f); c->col = 1 + (int)(rnd() * 5); break; } }
+    for (int i = 0; i < NC; i++) { Car *c = &tr_[i]; if (!c->on) continue; if (c->h) { npc(c, 0, 1, 12); if (fabsf(c->lat) < 7.6f) c->lat += c->h * DT, c->want += c->h * .4f * DT; c->h *= 1 - .8f * DT; if (fabsf(c->h) < .3f) c->h = copysignf(.3f, c->h); if (c->s < pS - 70) c->on = false; continue; } // knocked out of the way, spinning
+        float w = limitAt(c->s) / 3.6f * .93f, home = c->dir > 0 ? -1.75f : 1.75f; float gap = 99;
         for (int j = 0; j < NC; j++) if (j != i && tr_[j].on && tr_[j].dir == c->dir) { float g = (tr_[j].s - c->s) * c->dir; if (g > 0 && g < gap) gap = g; }
         float me = (pS - c->s) * c->dir; if (me > 0 && fabsf(pLat - c->lat) < 1.9f && me < gap) gap = me; if (bad_.on) { float o = (bad_.s - c->s) * c->dir; if (o > 0 && fabsf(bad_.lat - c->lat) < 1.9f && o < gap) gap = o; }
         if (gap < 6 + c->v * 1.3f) w = c->v * clampf((gap - 6) / (c->v * 1.3f + .1f), 0, .95f);
-        if (lights && fabsf(c->s - pS) < 95 && (c->dir > 0 ? c->s > pS - 5 : c->s > pS)) { home = c->dir > 0 ? -4.2f : 4.2f; w *= .45f; }     // motorists give way to lights
+        if (lights && fabsf(c->s - pS) < 95 && (c->dir > 0 ? c->s > pS - 5 : c->s > pS)) { home = (c->dir > 0 ? -1 : 1) * (arcade ? 5.f : 4.2f); w *= arcade ? .35f : .45f; }     // motorists give way to lights
         else if (c->dir > 0 && c->lat < -2.4f && c->s > pS - 14 && c->s < pS + 45) home = c->lat;     // stay pulled over until the patrol car is clear
         npc(c, w, 2, 7); c->lat += clampf(home - c->lat, -1.6f * DT, 1.6f * DT); if (c->s < pS - 70 || c->s > pS + 260) c->on = false; else if (hitTest(c)) return;
         if (c->dir < 0 && fabsf(c->s - pS) < 4 && fabsf(c->lat - pLat) < 2.3f && !(fr % 30)) { nears++; say("NEAR MISS", 1, 1); } }
@@ -81,7 +85,7 @@ static void updateOffender(void) {
     Car *c = &bad_; if (!c->on) { if (dPhase == D_PATROL && dT > 5) { memset(c, 0, sizeof *c); c->on = true; c->kind = 1; c->dir = 1; c->s = pS + 130; c->lat = -1.75f; c->v = 14; } return; }
     float lim = limitAt(c->s) / 3.6f, want = lim * .97f, gap = c->s - pS, home = -1.75f;
     if (dPhase == D_PATROL && gap > 170) want = lim * .6f;
-    if (dPhase == D_PURSUIT || dPhase == D_TERMINATE) { float press = clampf((90 - gap) / 90, 0, 1); want = lim * (1.28f + .22f * press) + 5; if (dPhase == D_TERMINATE) want = lim * 1.5f; if (purT > 60) want *= .95f; if (assist) want *= .94f; if (gap > 130) want = lim * 1.12f; } // eases off once it thinks it has lost you
+    if (dPhase == D_PURSUIT || dPhase == D_TERMINATE) { float press = clampf((90 - gap) / 90, 0, 1); want = lim * (1.28f + .22f * press) + 5; if (dPhase == D_TERMINATE) want = lim * 1.5f; if (purT > 60) want *= .95f; if (arcade) want *= .97f; if (gap > 130) want = lim * 1.12f; } // eases off once it thinks it has lost you
     for (int d = 0; d < 90; d += 15) { float k = fabsf(rlerp(c->s + d, 4)); float vm = sqrtf((wet ? 5.0f : 6.9f) / (k + .0006f)); vm = sqrtf(vm * vm + 2 * 5.5f * d); if (vm < want) want = vm; }
     for (int i = 0; i < NC; i++) if (tr_[i].on && tr_[i].dir > 0) { float g = tr_[i].s - c->s; if (g > 0 && g < 10 + c->v * 1.6f && fabsf(tr_[i].lat - c->lat) < 2.2f) { bool clear = dPhase >= D_PURSUIT; for (int j = 0; j < NC; j++) if (tr_[j].on && tr_[j].dir < 0 && tr_[j].s > c->s && tr_[j].s < c->s + 130) clear = false; if (clear) home = 1.6f; else if (g < 7 + c->v * .9f) want = fminf(want, tr_[i].v); } else if (g > -9 && g <= 0 && c->lat > -.5f) home = 1.6f; }
     if (spikesOK && !spiked && c->s > spikeS) { spiked = true; spikeT = 0; vkg("VKG: Spikes deployed. Tyres are going down."); }
@@ -96,43 +100,28 @@ static void updateDrive(void) {
     // ---- controls: stylus turns the wheel; D-pad/ABXY or L and R work the pedals
     bool t = k & KEY_TOUCH; if (t) touchRead(&tp); int x = tp.px, y = tp.py;
     if (kd & KEY_TOUCH) { if (x < 62 && y < 32) doLights(); else if (x < 62 && y < 62) { if (lights) siren = !siren; else say("Lights first", 1, 0); SND(tick, 100, 64); } else if (x > 194 && y < 32) doRadio(); else if (x > 194 && y < 62) doTerminate();
-        else if (x < 46 && y > 166) { car.esc = !car.esc; SND(tick, 100, 64); } else if (x > 210 && y > 166) { if (fabsf(car.vx) < 1.5f) { car.reverse = !car.reverse; car.vx = 0; SND(tick, 100, 64); } } else { steerDrag = true; steerA = atan2f(x - 128, 116 - y); } }
+        else if (!arcade && x < 46 && y > 166) { car.esc = !car.esc; SND(tick, 100, 64); } else if (!arcade && x > 210 && y > 166) { if (fabsf(car.vx) < 1.5f) { car.reverse = !car.reverse; car.vx = 0; SND(tick, 100, 64); } } else { steerDrag = true; steerA = atan2f(x - 128, 116 - y); } }
     if (!t) steerDrag = false;
-    if (dPhase == D_PATROL && dT > 6 && dT - DT <= 6) say("D-pad or wheel steers. R go, L brake", 4, 0);
+    if (dPhase == D_PATROL && dT > 6 && dT - DT <= 6) say(arcade ? "R go, L brake. Both in a bend: drift" : "D-pad or wheel steers. R go, L brake", 4, 0);
     float sp = fabsf(car.vx);
     float mu = wet ? .68f : 1, K = car.c->a + car.c->b + .0024f * sp * sp, drg = 0;
     if (steerDrag) { float a = atan2f(x - 128, 116 - y), d = a - steerA; if (d > PI) d -= 2 * PI; if (d < -PI) d += 2 * PI; if ((x - 128) * (x - 128) + (y - 116) * (y - 116) > 150) drg = clampf(d, -.55f, .55f); steerA = a; }
     int dir = ((k & (KEY_RIGHT | KEY_A)) != 0) - ((k & (KEY_LEFT | KEY_Y)) != 0);
     float lock = clampf(14.5f * 7.2f * mu * K / (sp * sp + 1), .2f, 7);      // most lock a held button asks for: what the tyres can use at this speed
-    bool go = k & (KEY_R | KEY_UP | KEY_X), br = k & (KEY_L | KEY_DOWN | KEY_B), aeb = false; float soft = 0; if (kd & KEY_SELECT) doRadio(); bendHelp = false;
-    if (assist) {
-        // Assisted: the driver picks a direction, the car holds the lane and looks after the bends
-        if (steerDrag) steerIn = clampf(steerIn + drg / 1.3f, -1, 1); else steerIn += clampf(dir - steerIn, -6 * DT, 6 * DT);
-        float e = car.yaw - rlerp(pS, 3) + (sp > 3 ? car.vy / sp : 0), want, rate = 12 * DT;
-        float sq = fmaxf(sp, 2); if (!car.reverse && fabsf(e) < 1.1f) {
-            float lv = steerIn * clampf(1.2f + sp * .16f, 0, 4.8f); if (fabsf(steerIn) < .05f) lv = clampf(((pLat > .6f ? 1.75f : -1.75f) - pLat) * .6f, -1.3f, 1.3f);   // hands off: settle in the nearest lane
-            if (lv * pLat > 0 && fabsf(pLat) > 4.4f) lv *= clampf((7.5f - fabsf(pLat)) / 3.1f, 0, 1);
-            float yr = rlerp(pS + sp * .2f, 4) * sp + 2.8f * (clampf(lv / sq, -.35f, .35f) - e), m = 8.6f * mu / sq; want = clampf(14.5f * clampf(yr, -m, m) * K / sq, -7, 7);
-        } else want = steerIn * lock;
-        car.wheel += clampf(want - car.wheel, -rate, rate); wheelShow = steerIn * 1.3f + car.wheel * .4f;
-        static float bendV; static int tick4; if (!(tick4++ & 3)) { bendV = 99 * 99; for (int d = 0; d < 168; d += 12) { float q = 5.6f * mu / (fabsf(rlerp(pS + d, 4)) + .0006f) + 7 * mu * d; if (q < bendV) bendV = q; } bendV = sqrtf(bendV); }   // fastest speed the next bends allow
-        if (sp > bendV) { go = false; bendHelp = true; } if (sp > bendV + 1) soft = .36f * mu;     // light enough to leave the tyres grip for turning
-        for (int i = 0; i <= NC; i++) { const Car *c = i < NC ? &tr_[i] : &bad_; float q = c->s - pS - 6.5f, cv = sp - c->v; if (c->on && c->dir > 0 && q > -2 && cv > 0 && fabsf(c->lat - pLat) < 1.9f && q < cv * .25f + cv * cv / (12 * mu)) aeb = true; }   // autonomous emergency braking
-        static float still; still = sp < .6f ? still + DT : 0; if (!car.reverse && br && !go && still > .6f && kd & (KEY_L | KEY_DOWN | KEY_B)) car.reverse = true;                                                // brake again at a standstill to back up
-        if (car.reverse) { if (go && sp < .6f) car.reverse = false; else { bool q = go; go = br; br = q; aeb = false; soft = 0; } }
-    } else {
+    bool go = k & (KEY_R | KEY_UP | KEY_X), br = k & (KEY_L | KEY_DOWN | KEY_B); if (kd & KEY_SELECT) doRadio();
+    if (arcade) steerIn = steerDrag ? clampf((x - 128) / 44.f, -.99f, .99f) : dir;                    // stylus: slide left or right of the hub
+    else {
         if (steerDrag) car.wheel += drg;
         else { float rate = (dir * car.wheel < 0 ? 13 : 7.5f) * DT; if (dir) car.wheel += clampf(dir * lock - car.wheel, -rate, rate); else car.wheel -= car.wheel * clampf(sp * .22f, .3f, 4.5f) * DT; } // caster self-centres
         wheelShow = car.wheel;
     }
-    if (aeb) { go = false; br = true; }
     car.wheel = clampf(car.wheel, -8.2f, 8.2f);
     float g = (rlerp(pS + 6, 2) - rlerp(pS - 2, 2)) / 8 * cosf(car.yaw - rlerp(pS, 3)); car.grade = g;
-    bool grass = fabsf(pLat) > 5.1f; car.mu = (wet ? .68f : 1.f) * (grass ? assist ? .75f : .55f : 1); if (grass) { car.vx -= car.vx * .22f * DT; offRoad += DT; }
-    dV0 = car.vx; vehStep(&car, DT / 2, go ? 1 : 0, br ? 1 : soft); vehStep(&car, DT / 2, go ? 1 : 0, br ? 1 : soft); locate(); if (car.yaw > 100) car.yaw = 0;
-    if (fabsf(pLat) > 9.2f) { float he = car.yaw - rlerp(pS, 3), im = fabsf(car.vx * sinf(he) + car.vy * cosf(he)); if (im > (assist ? 11 : 6) || !assist && sp > 24 && im > 2.5f) { SND(crash, 127, 64); endDrive(O_CRASH); return; } float push = (pLat > 0 ? 9.1f : -9.1f) - pLat, h = rlerp(pS, 3); car.x += cosf(h) * push; car.z -= sinf(h) * push; car.vx *= .97f; car.vy = 0; car.r *= .5f; if (im > 1.5f && crashT <= 0) { bumps++; crashT = .5f; SND(crash, 90, 64); } }
+    bool grass = fabsf(pLat) > 5.1f; car.mu = (wet ? .68f : 1.f) * (grass ? arcade ? .7f : .55f : 1); if (grass) { if (arcade) car.vx -= fmaxf(0, car.vx - 17) * .8f * DT; else car.vx -= car.vx * .22f * DT; offRoad += DT; }
+    dV0 = car.vx; if (arcade) { arcStep(&car, DT, go, br, steerIn, rlerp(pS, 4), car.yaw - rlerp(pS, 3)); wheelShow = car.wheel; } else { vehStep(&car, DT / 2, go, br); vehStep(&car, DT / 2, go, br); } locate(); if (car.yaw > 100) car.yaw = 0;
+    if (fabsf(pLat) > 9.2f) { float he = car.yaw - rlerp(pS, 3), im = fabsf(car.vx * sinf(he) + car.vy * cosf(he)); if (!arcade && (im > 6 || sp > 24 && im > 2.5f)) { SND(crash, 127, 64); endDrive(O_CRASH); return; } float push = (pLat > 0 ? 9.1f : -9.1f) - pLat, h = rlerp(pS, 3); car.x += cosf(h) * push; car.z -= sinf(h) * push; if (arcade) { if (he * pLat > 0) car.yaw -= he * .5f; car.vx *= 1 - clampf(im * .02f, .002f, .3f); if (im > 4 && crashT <= 0) { dmg += (im - 4) * .8f; if (dmg >= 100) { endDrive(O_CRASH); return; } } } else car.vx *= .97f; car.vy = 0; car.r *= .5f; if (im > 1.5f && crashT <= 0) { bumps++; crashT = .5f; SND(crash, 90, 64); } }
     if (pS < 1) { car.vx = fmaxf(car.vx, 0); car.z = fmaxf(car.z, 1); } if (pS > (RN - 34) * RS) { endDrive(dPhase == D_TERMINATE ? O_TERMINATED : dPhase == D_PURSUIT ? O_POLAIR : O_LOST); return; }
-    camPitch += (-car.ax * .0035f - camPitch) * .12f; camRoll += (car.ay * .0038f - camRoll) * .12f; if (crashT > 0) crashT -= DT; float kmh = sp * 3.6f; if (kmh > topKmh) topKmh = kmh;
+    camPitch += (-car.ax * (arcade ? .0028f : .0035f) - camPitch) * .12f; camRoll += (car.ay * (arcade ? .0030f : .0038f) - camRoll) * .12f; if (arcade && grass && sp > 5) camPitch += (rnd() - .5f) * .006f; if (crashT > 0) crashT -= DT; float kmh = sp * 3.6f; if (kmh > topKmh) topKmh = kmh;
     updateTraffic(); if (dOutcome) return; updateOffender(); if (dOutcome) return;
     // ---- incident flow
     float gap = bad_.on ? bad_.s - pS : 999; int lim = limitAt(pS);
@@ -182,12 +171,12 @@ static void drawPick(void) { // pre-rendered turntable, one new frame every eigh
     begin2D(); quad2(T_TURN0 + slot, 0, 38, 256, 166, 0, 0, 256, 128, RGB15(31, 31, 31)); ctext3(8, c->name, CW, 2); ctext3(30, c->role, CY, 1); panel(0, 170, 256, 188, 22, RGB15(1, 2, 5)); ctext3(174, c->spec, RGB15(24, 25, 26), 1); }
 static void drawPickBottom(void) { memcpy(fb, s_bench, sizeof fb); ctext(128, 4, "CHOOSE YOUR CAR", C_AMBER, false);
     for (int i = 0; i < 3; i++) button(20, 20 + i * 29, 236, 46 + i * 29, specs[i].name, i == carSel ? C_BLUE : C_DARK, true);
-    text(20, 112, "DRIVING", C_GREY, false); button(76, 108, 156, 128, "ASSISTED", assist ? C_BLUE : C_DARK, false); button(156, 108, 236, 128, "SIMULATOR", assist ? C_DARK : C_BLUE, false);
-    ctext(128, 132, assist ? "Holds the lane, helps with bends" : "No help: you control everything", C_GREY, false);
+    text(20, 112, "DRIVING", C_GREY, false); button(76, 108, 156, 128, "ARCADE", arcade ? C_BLUE : C_DARK, false); button(156, 108, 236, 128, "SIMULATOR", arcade ? C_DARK : C_BLUE, false);
+    ctext(128, 132, arcade ? "Quick, grippy, forgiving. R+L drifts" : "Real weight, grip and braking", C_GREY, false);
     button(20, 152, 120, 184, "BACK", C_DARK, true); button(128, 152, 236, 184, "DRIVE", C_DGREEN, true); }
 ITCM_CODE ARM_CODE static void drawWorld(void) {
     float ys = sinf(car.yaw), yc = cosf(car.yaw), ex = car.x + yc * .36f, ez = car.z - ys * .36f; float roadY = rlerp(pS, 2); s32 ox = ex * SU, oz = ez * SU; int oy = roadY * SU + specs[carSel].eye;
-    camP2 += (atanf(car.grade) - camP2) * .1f; glMatrixMode(GL_PROJECTION); glLoadIdentity(); gluPerspective(50, 256.f / 192, .014f, 7.9f); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+    camP2 += (atanf(car.grade) - camP2) * .1f; glMatrixMode(GL_PROJECTION); glLoadIdentity(); gluPerspective(arcade ? 49 + clampf(fabsf(car.vx) * .13f, 0, 8) : 50, 256.f / 192, .014f, 7.9f); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
     glRotatef32i((int)(camRoll * 5215), 0, 0, inttof32(1)); glRotatef32i((int)((camPitch - camP2 + .02f + (crashT > 0 ? sinf(crashT * 60) * crashT * .04f : 0)) * 5215), inttof32(1), 0, 0);
     static bool fogOn; if (!fogOn) { fogOn = true; glEnable(GL_FOG); glFogShift(6); glFogOffset(0x7E00); for (int i = 0; i < 32; i++) { float d = .45f / (1 - (.984375f + (i + 1) * .000488f) + .00001f); float q = 104 * (1 - expf(-(d - 30) / 120)); glFogDensity(i, i == 31 ? 112 : q < 0 ? 0 : (int)q); } }
     if (wet) glFogColor(19, 20, 21, 31); else glFogColor(22, 25, 27, 31);
@@ -221,7 +210,7 @@ ITCM_CODE ARM_CODE static void drawWorld(void) {
 #define SV(L, H) VI(P[i].x + (P[i].rx * (L) >> 12), P[i].y + (H), P[i].z + (P[i].rz * (L) >> 12) - 12)
                 UV(u, v + 10); SV(u0, 262); UV(u + cw, v + 10); SV(u1, 262); UV(u + cw, v); SV(u1, 340); UV(u, v); SV(u0, 340); u0 = u1; } glEnd(); } }
     for (int i = 0; i <= NC; i++) { Car *c = i < NC ? &tr_[i] : &bad_; if (!c->on || c->s < pS - 20 || c->s > pS + 215) continue; float h = rlerp(c->s, 3) + (c->dir < 0 ? PI : 0), ch = cosf(rlerp(c->s, 3)), sh = sinf(rlerp(c->s, 3)); glPushMatrix();
-        glTranslatef32((int)((rlerp(c->s, 0) + ch * c->lat) * SU) - ox, (int)(rlerp(c->s, 2) * SU) - oy, -((int)((rlerp(c->s, 1) - sh * c->lat) * SU) - oz)); glRotatef32i((int)(-h * 5215), 0, inttof32(1), 0); carBody(c->kind ? 2 : c->col == 2 || c->col == 5 ? 1 : 2, paint[c->col], false, c->kind ? spiked : c->v < limitAt(c->s) / 3.6f * .8f, false, fabsf(c->s - pS) > 38); glPopMatrix(1); }
+        glTranslatef32((int)((rlerp(c->s, 0) + ch * c->lat) * SU) - ox, (int)(rlerp(c->s, 2) * SU) - oy, -((int)((rlerp(c->s, 1) - sh * c->lat) * SU) - oz)); glRotatef32i((int)(-(h + c->want) * 5215), 0, inttof32(1), 0); carBody(c->kind ? 2 : c->col == 2 || c->col == 5 ? 1 : 2, paint[c->col], false, c->kind ? spiked : c->v < limitAt(c->s) / 3.6f * .8f, false, fabsf(c->s - pS) > 38); glPopMatrix(1); }
 }
 static void drawCockpit(void) {
     char b[48]; begin2D(); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); int j = (int)(camPitch * 300);
@@ -229,9 +218,9 @@ static void drawCockpit(void) {
     j = j < -3 ? -3 : j > 3 ? 3 : j; quad2(T_G17, 0, 66 + j, 256, 194 + j, 0, 0, 256, 128, wet ? RGB15(23, 24, 25) : RGB15(31, 31, 31)); // cockpit shares the weapon texture slot
     if (lights) { bool a = frames & 8; glPolyFmt(POLY_ALPHA(6) | POLY_ID(9) | POLY_CULL_NONE); quad2(-1, a ? 0 : 72, 112 + j, a ? 72 : 150, 123 + j, 0, 0, 0, 0, a ? RGB15(4, 10, 31) : RGB15(31, 4, 3)); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); } // our own lights on the bonnet
     snprintf(b, sizeof b, "%d", (int)(fabsf(car.vx) * 3.6f)); text3(118 - tw3(b, 2), 139, b, CW, 2); text3(120, 147, "km/h", RGB15(18, 20, 22), 1); const char *gr = car.reverse ? "R" : "D"; snprintf(b, sizeof b, "%s%d", gr, car.reverse ? 1 : car.gear + 1); text3(150, 138, b, CY, 1);
-    float rp = clampf(car.rpm / car.c->redline, 0, 1); quad2(-1, 88, 158, 168, 160, 0, 0, 0, 0, RGB15(5, 6, 8)); quad2(-1, 88, 158, 88 + 80 * rp, 160, 0, 0, 0, 0, car.rpm > car.c->redline * .88f ? CR : RGB15(10, 22, 30)); if (car.absOn) text3(88, 138, "ABS", CY, 1); if (car.escOn || car.tcOn) text3(150, 147, "ESC", (frames & 4) ? CY : CR, 1);
+    float rp = clampf(car.rpm / car.c->redline, 0, 1); quad2(-1, 88, 158, 168, 160, 0, 0, 0, 0, RGB15(5, 6, 8)); quad2(-1, 88, 158, 88 + 80 * rp, 160, 0, 0, 0, 0, car.rpm > car.c->redline * .88f ? CR : RGB15(10, 22, 30)); if (car.absOn) text3(88, 138, "ABS", CY, 1); if (car.drift) text3(150, 147, "DRIFT", CY, 1); if (car.escOn || car.tcOn) text3(150, 147, "ESC", (frames & 4) ? CY : CR, 1);
     // MDT screen
-    int lim = limitAt(pS); snprintf(b, sizeof b, "ZONE %d", lim); text3(8, 134, b, fabsf(car.vx) * 3.6f > lim + 3 ? CR : CG, 1); if (bad_.on && dPhase >= D_FOLLOW) { snprintf(b, sizeof b, "GAP %dm", (int)(bad_.s - pS)); text3(8, 145, b, CW, 1); } else text3(8, 145, "PATROL", CW, 1); snprintf(b, sizeof b, "%s", wet ? "WET" : "DRY"); text3(8, 155, b, RGB15(16, 20, 24), 1);
+    int lim = limitAt(pS); snprintf(b, sizeof b, "ZONE %d", lim); text3(8, 134, b, fabsf(car.vx) * 3.6f > lim + 3 ? CR : CG, 1); if (bad_.on && dPhase >= D_FOLLOW) { snprintf(b, sizeof b, "GAP %dm", (int)(bad_.s - pS)); text3(8, 145, b, CW, 1); } else text3(8, 145, "PATROL", CW, 1); if (dmg >= 1) snprintf(b, sizeof b, "DMG %d%%", (int)dmg); else snprintf(b, sizeof b, "%s", wet ? "WET" : "DRY"); text3(8, 155, b, dmg > 60 ? CR : dmg >= 1 ? CY : RGB15(16, 20, 24), 1);
     static const char *pn[] = { "ON PATROL", "FOLLOW THE VEHICLE", "PURSUIT", "TERMINATE", "VEHICLE STOPPED" }; panel(0, 0, 256, 13, 18, RGB15(1, 2, 4)); text3(4, 1, pn[dPhase], dPhase == D_TERMINATE ? CR : CW, 1); snprintf(b, sizeof b, "%d:%02d", (int)dT / 60, (int)dT % 60); text3(252 - tw3(b, 1), 1, b, CY, 1);
     if (msgT > 0) { int w = tw3(msg, 1) / 2 + 5; panel(128 - w, 16, 128 + w, 31, 24, msgCol == 1 ? RGB15(14, 1, 1) : msgCol == 2 ? RGB15(1, 8, 4) : RGB15(2, 3, 8)); ctext3(18, msg, CW, 1); }
     if (paused) { panel(50, 60, 206, 96, 28, RGB15(1, 2, 4)); ctext3(72, "PAUSED", CW, 1); }
@@ -240,7 +229,7 @@ ITCM_CODE ARM_CODE static void wheelBlit(float a) { int s = sinf(a) * 4096, c = 
 static void drawDriveBottom(void) {
     memcpy(fb, s_bench, sizeof fb); wheelBlit(wheelShow); bool bl = frames & 16;
     button(4, 4, 62, 31, "LIGHTS", lights ? (bl ? C_BLUE : C_RED) : C_DARK, false); button(4, 34, 62, 61, "SIREN", siren ? C_BLUE : C_DARK, false); button(194, 4, 252, 31, "RADIO", askT > 0 || (dPhase == D_PURSUIT && !called) ? (bl ? C_DGREEN : C_GREEN) : C_DARK, false); button(194, 34, 252, 61, "END IT", dPhase == D_PURSUIT ? C_DRED : C_DARK, false);
-    button(4, 168, 46, 188, car.esc ? "ESC ON" : "ESC OFF", car.esc ? C_NAVYL : C_DRED, false); button(210, 168, 252, 188, car.reverse ? "REV" : "DRIVE", C_NAVYL, false);
+    if (!arcade) button(4, 168, 46, 188, car.esc ? "ESC ON" : "ESC OFF", car.esc ? C_NAVYL : C_DRED, false); if (!arcade) button(210, 168, 252, 188, car.reverse ? "REV" : "DRIVE", C_NAVYL, false);
     ctext(128, 4, "RISK", C_GREY, false);
-    const char *o = dPhase == D_PATROL ? "Find the white sedan" : dPhase == D_FOLLOW ? "Tap LIGHTS" : dPhase == D_STOPPED ? "Stop behind it" : dPhase == D_TERMINATE ? (lights ? "Tap LIGHTS off" : "Slow to the limit") : !called ? "Tap RADIO: call it in" : askT > 0 ? "Tap RADIO: answer" : risk > 60 ? "Risk high: ease off" : spikesOK ? "Hang back: spikes" : bendHelp ? "Slowing for bend" : "Follow, stay safe"; ctext(128, 34, o, C_AMBER, false); rect(72, 18, 184, 28, C_BLACK); int w = (int)(risk * 1.1f); rect(73, 19, 73 + w, 27, risk > 68 ? C_RED : risk > 45 ? C_AMBER : C_GREEN); rect(73 + 75, 17, 74 + 75, 29, C_WHITE);
+    const char *o = dPhase == D_PATROL ? "Find the white sedan" : dPhase == D_FOLLOW ? "Tap LIGHTS" : dPhase == D_STOPPED ? "Stop behind it" : dPhase == D_TERMINATE ? (lights ? "Tap LIGHTS off" : "Slow to the limit") : !called ? "Tap RADIO: call it in" : askT > 0 ? "Tap RADIO: answer" : risk > 60 ? "Risk high: ease off" : spikesOK ? "Hang back: spikes" : "Follow, stay safe"; ctext(128, 34, o, C_AMBER, false); rect(72, 18, 184, 28, C_BLACK); int w = (int)(risk * 1.1f); rect(73, 19, 73 + w, 27, risk > 68 ? C_RED : risk > 45 ? C_AMBER : C_GREEN); rect(73 + 75, 17, 74 + 75, 29, C_WHITE);
     int gh = car.thr * 60, bh = car.brk * 60; rect(222, 90, 234, 152, C_BLACK); rect(223, 151 - gh, 233, 151, C_GREEN); rect(22, 90, 34, 152, C_BLACK); rect(23, 151 - bh, 33, 151, C_RED); ctext(228, 153, "GO", C_GREY, false); ctext(28, 153, "STOP", C_GREY, false); }
