@@ -35,7 +35,7 @@ static void loopsOn(void) { if (sEng >= 0) return; sEng = soundPlaySample(snd_en
 static void locate(void) { // project the car on to the road
     for (int k = 0; k < 6; k++) { const Node *n = &road[pIdx]; float a = (car.x - n->X) * sinf(n->h) + (car.z - n->Z) * cosf(n->h); if (a > RS && pIdx < RN - 3) pIdx++; else if (a < 0 && pIdx > 0) pIdx--; else break; }
     const Node *n = &road[pIdx]; float s = sinf(n->h), c = cosf(n->h), dx = car.x - n->X, dz = car.z - n->Z, a = dx * s + dz * c; pS = pIdx * RS + a; pLat = dx * c - dz * s - .5f * n->k * a * a; }
-static void startDrive(void) {
+static void startDrive(void) { SND(door, 110, 64);
     mode = M_DRIVE; state = PLAY; paused = false; score = shots = hits = penalties = 0; clockT = 0; msgT = 0; weaponView = false; phase = PH_LIVE; penWas = pen = false;
     fpNow = fp_dash; swiWaitForVBlank(); fpTex(T_G17, fp_dash, fp_dash_pal); buildRoad(); vehInit(&car, carSel); wet = rnd() < .4f; car.mu = wet ? .68f : 1.f; car.z = 4; car.x = -1.75f; pIdx = 0; locate();
     memset(tr_, 0, sizeof tr_); memset(&bad_, 0, sizeof bad_); dPhase = D_PATROL; dOutcome = 0; risk = dT = purT = hiT = termT = askT = offRoad = spikeS = nextAsk = stopT = crashT = lostT = followT = topKmh = camPitch = camRoll = 0; stopGap = -1;
@@ -127,7 +127,8 @@ static void updateDrive(void) {
     else if (dPhase == D_TERMINATE) { termT += DT; risk *= .995f; if (!lights && !siren && kmh < lim + 6) { hiT -= DT; if (hiT > 3) hiT = 3; if (hiT < 0) { endDrive(O_TERMINATED); return; } } else { hiT = 2; if (termT > 14) { endDrive(O_DISOBEY); return; } if (msgT <= 0) say(lights ? "LIGHTS AND SIREN OFF" : "SLOW TO THE LIMIT", 1, 1); } }
     else if (dPhase == D_STOPPED) { stopT += DT; if (sp < .5f && gap > 0 && gap < 40) { stopGap = gap - 4.8f; endDrive(O_STOPPED); return; } if (stopT > 30) endDrive(O_LOST); }
     // ---- sound
-    soundSetFreq(sEng, 3300 + car.rpm * (carSel ? 4.3f : 5.1f)); soundSetVolume(sEng, 34 + car.thr * 46); soundSetVolume(sRoad, clampf(sp * 1.5f, 0, 80)); float sl = fmaxf(car.useF, car.useR); soundSetVolume(sSkid, sp > 4 && !grass ? clampf((sl - .93f) * 260, 0, wet ? 35 : 80) : 0);
+    soundSetFreq(sEng, 8200 + car.rpm * (carSel ? 4.1f : 4.9f)); soundSetVolume(sEng, dT < .9f ? 0 : 26 + car.thr * 40);
+    if (dT >= .35f && dT - DT < .35f) SND(start, 90, 64); soundSetVolume(sRoad, clampf(sp * 1.5f, 0, 80)); float sl = fmaxf(car.useF, car.useR); soundSetVolume(sSkid, sp > 4 && !grass ? clampf((sl - .93f) * 260, 0, wet ? 35 : 80) : 0);
     if (siren && sSir < 0) sSir = soundPlaySample(snd_siren, SoundFormat_16Bit, sizeof snd_siren, 22050, 60, 64, true, 0); if (!siren && sSir >= 0) { soundKill(sSir); sSir = -1; }
 }
 

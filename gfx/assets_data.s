@@ -408,3 +408,11 @@ snd_step: .incbin "snd_step.bin"
 .balign 4
 snd_turn: .incbin "snd_turn.bin"
 .balign 4
+.global snd_door
+.balign 4
+snd_door: .incbin "snd_door.bin"
+.balign 4
+.global snd_start
+.balign 4
+snd_start: .incbin "snd_start.bin"
+.balign 4
