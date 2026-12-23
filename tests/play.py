@@ -102,6 +102,8 @@ elif what=='house':
     goals=[(5,3) and (5,5),(5,9),(9,5),(9,9),(13,3),(13,8),(15,13)];shotn=0;fr=0;miss=0
     for gi,go in enumerate(goals):
         if d.i('state')!=PLAY: break
+        w=d.W()
+        if d.pist() and w['magIn'] and w['rounds']<=6 and max(w['spare'])>0: hold(0);d.up();on_view(False);d.drag((185,108) if w['type'] in(3,) else (92,120),(185,150) if w['type'] in(3,) else (92,165),6);d.up();d.run(20);service() # top up between rooms
         for it in range(1500):
             if d.i('state')!=PLAY: break
             if not ok(): hold(0);d.up();service()

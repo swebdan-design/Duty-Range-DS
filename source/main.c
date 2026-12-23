@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "assets.h"
+#include "cars.h"
+#include "world.h"
 
 // ---------------------------------------------------------------- helpers
 #define PI 3.14159265f
@@ -417,13 +419,24 @@ static void updatePlay(void) {
 }
 
 // ---------------------------------------------------------------- 3D renderer
-enum { T_FLOOR, T_WALL, T_CEIL, T_BACK, T_TARGET, T_CORR, T_BENCH, T_FONT, T_G17, T_G17B, T_TREE, T_P0, T_N = T_P0 + P_N };
+enum { T_FLOOR, T_WALL, T_CEIL, T_BACK, T_TARGET, T_CORR, T_BENCH, T_FONT, T_G17, T_G17B, T_CAR0, T_CIV0 = T_CAR0 + 3, T_TREE0 = T_CIV0 + 2, T_HOUSE0 = T_TREE0 + 3, T_ROAD = T_HOUSE0 + 4, T_GRASS, T_DRY, T_SKY, T_TURN0, T_TURN1, T_P0, T_N = T_P0 + P_N };
 static int texId[T_N]; static int curTex;
-static void loadTex(int i, const void *d, const void *p, int n, int w, int h, int fl) {
-    glBindTexture(0, texId[i]); if (!glTexImage2D(0, 0, GL_RGB256, w, h, 0, TEXGEN_TEXCOORD | fl, d)) sassert(0, "tex %d", i); glColorTableEXT(0, 0, n, 0, 0, p); }
+int texErr = -1, palErr = -1; static void loadTex(int i, const void *d, const void *p, int n, int w, int h, int fl) {
+    glBindTexture(0, texId[i]); if (!glTexImage2D(0, 0, GL_RGB256, w, h, 0, TEXGEN_TEXCOORD | fl, d)) texErr = i; if (!glColorTableEXT(0, 0, n, 0, 0, p)) palErr = i; }
 static const u8 *fpNow;
 static void fpTex(int slot, const u8 *t, const u8 *p) { loadTex(slot, t, p, 256, 256, 128, GL_TEXTURE_COLOR0_TRANSPARENT); }
-static void loadWeaponTex(void) { if (fpNow == D->fp) return; fpNow = D->fp; swiWaitForVBlank(); fpTex(T_G17, D->fp, D->fpPal); if (D->fpBack) fpTex(T_G17B, D->fpBack, D->fpBackPal); }
+static int scene; static void loadWeaponTex(void) { if (fpNow == D->fp || scene > 1 || scene < 0) return; fpNow = D->fp; swiWaitForVBlank(); fpTex(T_G17, D->fp, D->fpPal); if (D->fpBack) fpTex(T_G17B, D->fpBack, D->fpBackPal); }
+enum { SC_RANGE, SC_LANE, SC_DRIVE, SC_PICK }; static int scene = -1; static bool turnOK, wetSky(void);
+#define TEX(i, n, w, h, f) loadTex(i, n, n##_pal, sizeof(n##_pal) / 2, w, h, f)
+static void setScene(int s) { // video memory only holds one place at a time
+    if (s == scene) return; scene = s; swiWaitForVBlank(); glResetTextures(); glGenTextures(T_N, texId); curTex = -2; fpNow = 0; const int tr = GL_TEXTURE_COLOR0_TRANSPARENT, wr = GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T; static const u16 fpal[8] = { 0, 0x7FFF };
+    loadTex(T_FONT, t_font, fpal, 8, 256, 64, tr); turnOK = false; if (s == SC_PICK) return;
+    if (s == SC_DRIVE) { fpNow = w_dash; fpTex(T_G17, w_dash, w_dash_pal); TEX(T_CIV0, car_sonata_civ, 256, 256, 0); TEX(T_CIV0 + 1, car_x5_civ, 256, 256, 0); TEX(T_TREE0, w_tree0, 128, 128, tr); TEX(T_TREE0 + 1, w_tree1, 128, 128, tr); TEX(T_TREE0 + 2, w_tree2, 128, 128, tr);
+        TEX(T_HOUSE0, w_house0, 256, 64, tr); TEX(T_HOUSE0 + 1, w_house1, 256, 64, tr); TEX(T_HOUSE0 + 2, w_house2, 256, 64, tr); TEX(T_HOUSE0 + 3, w_house3, 256, 64, tr); TEX(T_ROAD, w_road, 128, 128, wr); TEX(T_GRASS, w_grass, 64, 64, wr); TEX(T_DRY, w_dry, 64, 64, wr);
+        if (wetSky()) TEX(T_SKY, w_skyw, 512, 64, GL_TEXTURE_WRAP_S); else TEX(T_SKY, w_sky, 512, 64, GL_TEXTURE_WRAP_S); return; }
+    TEX(T_FLOOR, w_rfloor, 128, 128, wr); TEX(T_WALL, w_rwall, 128, 128, wr); TEX(T_CEIL, w_rceil, 128, 128, wr); TEX(T_BACK, w_rback, 128, 128, 0); TEX(T_TARGET, t_target, 128, 128, 0); TEX(T_CORR, w_corr, 64, 64, wr); TEX(T_BENCH, w_ply, 64, 64, wr); loadWeaponTex();
+    if (s == SC_LANE) { TEX(T_CAR0, car_530d, 256, 256, 0); TEX(T_CAR0 + 1, car_x5, 256, 256, 0); TEX(T_CAR0 + 2, car_sonata, 256, 256, 0); TEX(T_SKY, w_skys, 256, 64, GL_TEXTURE_WRAP_S); TEX(T_GRASS, w_yard, 64, 64, wr); return; } // the car park is only reachable from the open lane
+    TEX(T_P0 + 0, p_pistol, 64, 128, tr); TEX(T_P0 + 1, p_knife, 64, 128, tr); TEX(T_P0 + 2, p_onehand, 64, 128, tr); TEX(T_P0 + 3, p_phone, 64, 128, tr); TEX(T_P0 + 4, p_handsup, 64, 128, tr); TEX(T_P0 + 5, p_police, 64, 128, tr); TEX(T_P0 + 6, p_hidden, 64, 128, tr); TEX(T_P0 + 7, p_dino, 64, 128, tr); }
 static void bind(int t) { if (t != curTex) { curTex = t; glBindTexture(0, t < 0 ? 0 : texId[t]); } }
 #define WS 1024.f // 1 unit = 4 m
 static inline void V(float x, float y, float z) { glVertex3v16((s16)(x * WS), (s16)(y * WS), (s16)(-z * WS)); }
@@ -476,10 +489,10 @@ static void drawHouse(void) {
 }
 extern u32 frames; static int z2d; static int polyId;
 static inline void V2(float x, float y) { glVertex3v16((s16)(x * 64), (s16)(y * 64), (s16)z2d); }
-static void quad2(int t, float x0, float y0, float x1, float y1, int u0, int v0, int u1, int v1, u16 col) {
+ITCM_CODE ARM_CODE static void quad2(int t, float x0, float y0, float x1, float y1, int u0, int v0, int u1, int v1, u16 col) {
     bind(t); glColor(col); z2d += 4; glBegin(GL_QUADS); UV(u0, v0); V2(x0, y0); UV(u0, v1); V2(x0, y1); UV(u1, v1); V2(x1, y1); UV(u1, v0); V2(x1, y0); glEnd(); }
 static int tw3(const char *s, int k) { int w = 0; for (; *s; s++) w += fs_w[*s - 32] * k; return w; }
-static void text3(int x, int y, const char *s, u16 col, int k) { // scale k
+ITCM_CODE ARM_CODE static void text3(int x, int y, const char *s, u16 col, int k) { // scale k
     for (; *s; s++) { int c = *s - 32, w = fs_w[c]; if (c) { quad2(T_FONT, x + k * .6f, y + k * .6f, x + w * k + k * .6f, y + 10 * k + k * .6f, c % 16 * 16, c / 16 * 10, c % 16 * 16 + w, c / 16 * 10 + 10, RGB15(1, 1, 2)); quad2(T_FONT, x, y, x + w * k, y + 10 * k, c % 16 * 16, c / 16 * 10, c % 16 * 16 + w, c / 16 * 10 + 10, col); } x += w * k; } }
 static void ctext3(int y, const char *s, u16 col, int k) { text3(128 - tw3(s, k) / 2, y, s, col, k); }
 static void panel(int x0, int y0, int x1, int y1, int alpha, u16 c) { glPolyFmt(POLY_ALPHA(alpha) | POLY_ID(40 + (polyId++ & 15)) | POLY_CULL_NONE); quad2(-1, x0, y0, x1, y1, 0, 0, 0, 0, c); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); }
@@ -489,9 +502,10 @@ static void panel(int x0, int y0, int x1, int y1, int alpha, u16 c) { glPolyFmt(
 #define CG RGB15(11, 28, 14)
 static void begin2D(void) { glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, 4, 3, 0, -1, 1); glMatrixMode(GL_MODELVIEW); glLoadIdentity(); z2d = 1800; polyId = 0; curTex = -2; }
 static void drawPick(void); static bool wetSky(void); static void drawYard(void);
-static void drawWorld(void); static void drawCockpit(void);
+ITCM_CODE ARM_CODE static void drawWorld(void); static void drawCockpit(void);
 extern int dOutcome; static const char *outText(void); static bool outOK(void); static void driveRows(int y);
 static void drawTop(void) {
+    setScene(state == CARPICK ? SC_PICK : state == PLAY && mode == M_DRIVE ? SC_DRIVE : state == PLAY && mode == M_LANE ? SC_LANE : SC_RANGE);
     if (state == PLAY && mode == M_DRIVE) { curTex = -2; glClearColor(wetSky() ? 19 : 20, wetSky() ? 21 : 25, wetSky() ? 23 : 30, 31); drawWorld(); drawCockpit(); glFlush(0); return; }
     if (state == CARPICK) { drawPick(); glFlush(0); return; }
     glClearColor(2, 2, 3, 31); char b[64]; curTex = -2; bool play = state == PLAY, paper = play ? isPaper() : 1, hs = play && mode == M_HOUSE;
@@ -571,7 +585,7 @@ static void drawTop(void) {
     glFlush(0);
 }
 
-static void carBody(int type, u16 c, bool pol, bool brake, bool flash);
+static void carBody(int type, u16 c, bool pol, bool brake, bool flash, bool far);
 static void drawYard(void) { // only drawn when you turn around or walk out
     if (cosf(camX) > .75f && eyeZ > -.8f) return; const float B = -4.1f; bool out = eyeZ < B;
     bind(T_FLOOR); glBegin(GL_QUADS); shade(24); UV(0, 0); V(-HWD, 0, B); UV(256, 0); V(HWD, 0, B); UV(256, 128); V(HWD, 0, -.6f); UV(0, 128); V(-HWD, 0, -.6f); glEnd();
@@ -579,12 +593,13 @@ static void drawYard(void) { // only drawn when you turn around or walk out
     bind(T_WALL); glBegin(GL_QUADS); for (int s = -1; s < 2; s += 2) { shade(22 + s); UV(0, 128); V(s * HWD, 0, B); UV(0, 0); V(s * HWD, HGT, B); UV(128, 0); V(s * HWD, HGT, -.6f); UV(128, 128); V(s * HWD, 0, -.6f);
         shade(24); float a = s * 1.f, b = s * HWD; UV(0, 128); V(a, 0, B); UV(100, 128); V(b, 0, B); UV(100, 0); V(b, HGT, B); UV(0, 0); V(a, HGT, B); } UV(0, 20); V(-1, 2.15f, B); UV(64, 20); V(1, 2.15f, B); UV(64, 0); V(1, HGT, B); UV(0, 0); V(-1, HGT, B); glEnd();
     // outside
-    bind(-1); glBegin(GL_QUADS); glColor(RGB15(13, 14, 14)); V(-12, -.01f, -28); V(12, -.01f, -28); V(12, -.01f, B); V(-12, -.01f, B); glColor(RGB15(27, 27, 25)); for (int i = 0; i < 4; i++) { float x = i == 0 ? -6.9f : i == 1 ? -2.4f : i == 2 ? 1.1f : 5.3f; V(x - .05f, .01f, -16); V(x + .05f, .01f, -16); V(x + .05f, .01f, -10); V(x - .05f, .01f, -10); }
-    glColor(RGB15(17, 27, 31)); V(-12, 2.2f, -28.4f); V(12, 2.2f, -28.4f); glColor(RGB15(11, 20, 30)); V(12, 12, -28.4f); V(-12, 12, -28.4f); for (int s = -1; s < 2; s += 2) { glColor(RGB15(16, 26, 31)); V(s * 12.3f, 2.2f, -28.4f); V(s * 12.3f, 2.2f, B); glColor(RGB15(11, 20, 30)); V(s * 12.3f, 12, B); V(s * 12.3f, 12, -28.4f); }
-    if (out) { glColor(RGB15(12, 21, 30)); V(-12.3f, 12, -28.4f); V(12.3f, 12, -28.4f); V(12.3f, 12, B); V(-12.3f, 12, B); glColor(RGB15(18, 14, 11)); for (int s = -1; s < 2; s += 2) { V(s, 0, B - .05f); V(s * 12, 0, B - .05f); V(s * 12, 4.4f, B - .05f); V(s, 4.4f, B - .05f); } V(-1, 2.15f, B - .05f); V(1, 2.15f, B - .05f); V(1, 4.4f, B - .05f); V(-1, 4.4f, B - .05f); glColor(RGB15(4, 8, 19)); V(-3.2f, 2.6f, B - .1f); V(3.2f, 2.6f, B - .1f); V(3.2f, 3.4f, B - .1f); V(-3.2f, 3.4f, B - .1f); } glEnd();
+    bind(T_GRASS); glBegin(GL_QUADS); shade(29); for (int i = 0; i < 6; i++) for (int j = 0; j < 4; j++) { float x = -12 + i * 4, z = -28 + j * 5.975f; UV(0, 0); V(x, -.01f, z); UV(64, 0); V(x + 4, -.01f, z); UV(64, 96); V(x + 4, -.01f, z + 5.975f); UV(0, 96); V(x, -.01f, z + 5.975f); } glEnd();
+    bind(-1); glBegin(GL_QUADS); glColor(RGB15(27, 27, 25)); for (int i = 0; i < 4; i++) { float x = i == 0 ? -6.9f : i == 1 ? -2.4f : i == 2 ? 1.1f : 5.3f; V(x - .05f, .01f, -16); V(x + .05f, .01f, -16); V(x + .05f, .01f, -10); V(x - .05f, .01f, -10); }
+    glEnd(); bind(T_SKY); shade(31); glBegin(GL_QUADS); UV(0, 63); V(-12.3f, 1.6f, -28.4f); UV(256, 63); V(12.3f, 1.6f, -28.4f); UV(256, 0); V(12.3f, 12, -28.4f); UV(0, 0); V(-12.3f, 12, -28.4f); for (int s = -1; s < 2; s += 2) { UV(s < 0 ? 256 : 0, 63); V(s * 12.3f, 1.6f, -28.4f); UV(s < 0 ? 0 : 256, 63); V(s * 12.3f, 1.6f, B); UV(s < 0 ? 0 : 256, 0); V(s * 12.3f, 12, B); UV(s < 0 ? 256 : 0, 0); V(s * 12.3f, 12, -28.4f); } glEnd(); bind(-1); glBegin(GL_QUADS);
+    if (out) { glColor(RGB15(7, 15, 25)); V(-12.3f, 12, -28.4f); V(12.3f, 12, -28.4f); V(12.3f, 12, B); V(-12.3f, 12, B); glColor(RGB15(18, 14, 11)); for (int s = -1; s < 2; s += 2) { V(s, 0, B - .05f); V(s * 12, 0, B - .05f); V(s * 12, 4.4f, B - .05f); V(s, 4.4f, B - .05f); } V(-1, 2.15f, B - .05f); V(1, 2.15f, B - .05f); V(1, 4.4f, B - .05f); V(-1, 4.4f, B - .05f); glColor(RGB15(4, 8, 19)); V(-3.2f, 2.6f, B - .1f); V(3.2f, 2.6f, B - .1f); V(3.2f, 3.4f, B - .1f); V(-3.2f, 3.4f, B - .1f); } glEnd();
     if (out) { bind(T_FONT); glColor(RGB15(30, 30, 30)); glBegin(GL_QUADS); const char *t = "RANGE & DRIVER TRAINING"; float x = 2.95f; for (; *t; t++) { int c = *t - 32, w = fs_w[c], u = c % 16 * 16, v = c / 16 * 10; float q = w * .036f; if (c) { UV(u, v + 10); V(x, 2.75f, B - .13f); UV(u + w, v + 10); V(x - q, 2.75f, B - .13f); UV(u + w, v); V(x - q, 3.3f, B - .13f); UV(u, v); V(x, 3.3f, B - .13f); } x -= q; } glEnd(); }
     bind(T_CORR); glBegin(GL_QUADS); shade(25); UV(0, 64); V(-12, 0, -28); UV(1000, 64); V(12, 0, -28); UV(1000, 0); V(12, 2.3f, -28); UV(0, 0); V(-12, 2.3f, -28); for (int s = -1; s < 2; s += 2) { shade(22 + s); UV(0, 64); V(s * 12, 0, -28); UV(1000, 64); V(s * 12, 0, B); UV(1000, 0); V(s * 12, 2.3f, B); UV(0, 0); V(s * 12, 2.3f, -28); } glEnd();
-    for (int i = 0; i < 3; i++) { glPushMatrix(); glTranslatef32((int)(YC[i] * WS), 0, (int)(-YCZ * WS)); glScalef32(inttof32(8), inttof32(8), inttof32(8)); carBody(i, RGB15(30, 30, 31), true, false, nearCar() == i + 1); glPopMatrix(1); }
+    for (int i = 0; i < 3; i++) { glPushMatrix(); glTranslatef32((int)(YC[i] * WS), 0, (int)(-YCZ * WS)); glScalef32(inttof32(8), inttof32(8), inttof32(8)); carBody(i, RGB15(31, 31, 31), true, false, nearCar() == i + 1, false); glPopMatrix(1); }
 }
 // ---------------------------------------------------------------- touch-screen renderer (software, 8bpp, page flipped)
 u32 frames;
@@ -704,16 +719,9 @@ static void step(void) {
 int main(void) {
     powerOn(POWER_ALL); lcdMainOnTop();
     videoSetMode(MODE_0_3D); videoSetModeSub(MODE_5_2D);
-    vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankD(VRAM_D_TEXTURE_SLOT2); vramSetBankC(VRAM_C_SUB_BG); vramSetBankE(VRAM_E_TEX_PALETTE);
+    vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankD(VRAM_D_TEXTURE_SLOT3); vramSetBankC(VRAM_C_SUB_BG); vramSetBankE(VRAM_E_TEX_PALETTE);
     subBg = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0); dmaCopy(sub_pal, BG_PALETTE_SUB, 512);
     glInit(); glEnable(GL_TEXTURE_2D | GL_ANTIALIAS | GL_BLEND); glClearColor(2, 2, 3, 31); glClearPolyID(63); glClearDepth(GL_MAX_DEPTH); glViewport(0, 0, 255, 191);
-    glGenTextures(T_N, texId);
-    // weapon view slots are filled on demand by loadWeaponTex()
-#define TEX(i, n, w, h, f) loadTex(i, n, n##_pal, sizeof(n##_pal) / 2, w, h, f)
-    int tr = GL_TEXTURE_COLOR0_TRANSPARENT, wr = GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T; static const u16 fpal[8] = { 0, 0x7FFF };
-    TEX(T_FLOOR, t_floor, 128, 128, wr); TEX(T_WALL, t_wall, 128, 128, wr); TEX(T_CEIL, t_ceil, 128, 128, wr); TEX(T_BACK, t_back, 128, 128, 0); TEX(T_TARGET, t_target, 128, 128, 0); loadTex(T_FONT, t_font, fpal, 8, 256, 64, tr);
-    TEX(T_CORR, t_corr, 64, 64, wr); TEX(T_BENCH, t_bench, 64, 64, wr);
-    TEX(T_P0 + 0, p_pistol, 64, 128, tr); TEX(T_P0 + 1, p_knife, 64, 128, tr); TEX(T_P0 + 2, p_onehand, 64, 128, tr); TEX(T_P0 + 3, p_phone, 64, 128, tr); TEX(T_P0 + 4, p_handsup, 64, 128, tr); TEX(T_P0 + 5, p_police, 64, 128, tr); TEX(T_P0 + 6, p_hidden, 64, 128, tr); TEX(T_P0 + 7, p_dino, 64, 128, tr); TEX(T_TREE, t_tree, 64, 64, tr);
     soundEnable(); irqSet(IRQ_VBLANK, onVbl); irqEnable(IRQ_VBLANK); freshWeapon(false);
     u32 last = vbl;
     while (1) {

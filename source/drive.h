@@ -38,7 +38,7 @@ static void locate(void) { // project the car on to the road
     const Node *n = &road[pIdx]; float s = sinf(n->h), c = cosf(n->h), dx = car.x - n->X, dz = car.z - n->Z, a = dx * s + dz * c; pS = pIdx * RS + a; pLat = dx * c - dz * s - .5f * n->k * a * a; }
 static void startDrive(void) { SND(door, 110, 64);
     mode = M_DRIVE; state = PLAY; paused = false; score = shots = hits = penalties = 0; clockT = 0; msgT = 0; weaponView = false; phase = PH_LIVE; penWas = pen = false;
-    fpNow = fp_dash; swiWaitForVBlank(); fpTex(T_G17, fp_dash, fp_dash_pal); buildRoad(); vehInit(&car, carSel); wet = rnd() < .4f; car.mu = wet ? .68f : 1.f; car.z = 4; car.x = -1.75f; pIdx = 0; locate();
+    scene = -1; buildRoad(); vehInit(&car, carSel); wet = rnd() < .4f; car.mu = wet ? .68f : 1.f; car.z = 4; car.x = -1.75f; pIdx = 0; locate();
     memset(tr_, 0, sizeof tr_); memset(&bad_, 0, sizeof bad_); dPhase = D_PATROL; dOutcome = 0; risk = dT = purT = hiT = termT = askT = offRoad = spikeS = nextAsk = stopT = crashT = lostT = followT = topKmh = camPitch = camRoll = 0; stopGap = -1;
     steerIn = wheelShow = 0; lights = siren = called = spiked = spikesOK = steerDrag = false; asks = answered = nears = bumps = 0; spawnCar = 1; loopsOn(); vkg("VKG: Stolen white sedan, northbound. Locate.");
 }
@@ -160,88 +160,74 @@ static inline void VI(int x, int y, int z) { glVertex3v16(x, y, -z); }
 static void face(u16 c, int x0, int y0, int z0, int x1, int y1, int z1, int x2, int y2, int z2, int x3, int y3, int z3) { glColor(c); VI(x0, y0, z0); VI(x1, y1, z1); VI(x2, y2, z2); VI(x3, y3, z3); }
 static u16 dim(u16 c, int k) { return RGB15((c & 31) * k >> 5, (c >> 5 & 31) * k >> 5, (c >> 10 & 31) * k >> 5); }
 
-static void sideText(const char *t, int s, int x, int y, int z, int k, u16 col) { // lettering along the flank, reads correctly from each side
-    bind(T_FONT); glColor(col); glBegin(GL_QUADS); int w = tw3(t, 1) * k; z += s < 0 ? w / 2 : -w / 2; for (; *t; t++) { int c = *t - 32, cw = fs_w[c], u = c % 16 * 16, v = c / 16 * 10, z1 = z + (s < 0 ? -cw * k : cw * k);
-        if (c) { UV(u, v + 10); VI(x, y, z); UV(u + cw, v + 10); VI(x, y, z1); UV(u + cw, v); VI(x, y + 10 * k, z1); UV(u, v); VI(x, y + 10 * k, z); } z = z1; } glEnd(); }
-static void endText(const char *t, int dir, int y, int dy, int z, int dz, int k, u16 col) { // across the bonnet or tail
-    bind(T_FONT); glColor(col); glBegin(GL_QUADS); int x = dir * tw3(t, 1) * k / 2; for (; *t; t++) { int c = *t - 32, cw = fs_w[c], u = c % 16 * 16, v = c / 16 * 10, x1 = x - dir * cw * k; if (c) { UV(u, v + 10); VI(x, y, z); UV(u + cw, v + 10); VI(x1, y, z); UV(u + cw, v); VI(x1, y + dy, z + dz); UV(u, v); VI(x, y + dy, z + dz); } x = x1; } glEnd(); }
-// Low-poly body from the shape in CarSpec. Local space is 128 units per metre, +z forward.
-static void carBody(int type, u16 c, bool pol, bool brake, bool flash) {
-    const CarSpec *q_ = &specs[type]; const int w = q_->w, rw = w * 74 / 100, y0 = 38, y1 = q_->y1, y2 = q_->y2, f = q_->f, b = -f, zf = q_->zf, rf = q_->rf, rb = q_->rb, zb = q_->zb, wz = type == 2 ? 180 : 190; bool suv = type == 1, bmw = type < 2;
-    const u16 g = RGB15(4, 6, 8), k = RGB15(3, 3, 3), blue = RGB15(4, 8, 24); bind(-1); glBegin(GL_QUADS);
-    for (int s = -1; s <= 1; s += 2) {
-        face(dim(c, s < 0 ? 28 : 24), s * w, y0, b, s * w, y0, f - 14, s * w, y1 - 8, f - 26, s * w, y1, b + 6);
-        face(dim(c, s < 0 ? 27 : 23), s * w, y1, zb, s * w, y1, zf, s * rw, y2, rf, s * rw, y2, rb);                                      // cabin side, then the glass inside it
-        int gm = (rf + rb) / 2 + 6, h0 = y1 + 5, h1 = y2 - 9, gx0 = w + 1 - (w - rw) * 5 / (y2 - y1), gx1 = rw + 1 + (w - rw) * 9 / (y2 - y1);
-        face(g, s * gx0, h0, gm + 5, s * gx0, h0, zf - 20, s * gx1, h1, rf - 6, s * gx1, h1, gm + 5); face(g, s * gx0, h0, zb + (suv ? 26 : 34), s * gx0, h0, gm - 5, s * gx1, h1, gm - 5, s * gx1, h1, rb + (suv ? 12 : 8));
-        face(dim(c, 25), s * w, y1 + 2, zf - 26, s * (w + 22), y1 + 2, zf - 30, s * (w + 22), y1 + 18, zf - 30, s * w, y1 + 18, zf - 26);     // mirror
-        for (int q = -1; q <= 1; q += 2) { int z = q * wz + 4, R = suv ? 48 : 43, W = w + 2; face(k, s * W, 0, z - R * 2 / 5, s * W, 0, z + R * 2 / 5, s * W, R, z + R, s * W, R, z - R); face(k, s * W, R, z - R, s * W, R, z + R, s * W, R * 2 - 4, z + R * 3 / 5, s * W, R * 2 - 4, z - R * 3 / 5);
-            int r = R * 6 / 10; face(RGB15(18, 18, 19), s * (W + 2), R - r, z, s * (W + 2), R, z + r, s * (W + 2), R + r, z, s * (W + 2), R, z - r); }
-        if (pol) for (int i = 0; i < 14; i++) for (int rr = 0; rr < 2; rr++) { int dz = (2 * f - 60) / 14, z = b + 24 + i * dz, y = y1 - 30 + rr * 11; if ((i + rr) & 1) face(blue, s * (w + 1), y, z, s * (w + 1), y, z + dz, s * (w + 1), y + 11, z + dz, s * (w + 1), y + 11, z); } }
-    face(dim(c, 31), -w, y1 - 8, f - 26, w, y1 - 8, f - 26, w, y1 + 3, zf, -w, y1 + 3, zf); face(dim(c, 30), -w, y1, b + 6, w, y1, b + 6, w, y1 + 2, zb, -w, y1 + 2, zb); face(c, -rw, y2, rf, rw, y2, rf, rw, y2, rb, -rw, y2, rb);
-    face(RGB15(6, 9, 11), -w + 8, y1 + 4, zf, w - 8, y1 + 4, zf, rw - 3, y2, rf, -rw + 3, y2, rf); face(RGB15(5, 7, 9), -w + 10, y1 + 4, zb, w - 10, y1 + 4, zb, rw - 4, y2, rb, -rw + 4, y2, rb);
-    face(dim(c, 23), -w, y0, b, w, y0, b, w, y1, b + 6, -w, y1, b + 6); face(dim(c, 27), -w, y0, f - 14, w, y0, f - 14, w, y1 - 8, f - 26, -w, y1 - 8, f - 26); face(k, -w, 8, b + 20, w, 8, b + 20, w, y0, b, -w, y0, b); face(k, -w, 14, f - 20, w, 14, f - 20, w, y0, f - 14, -w, y0, f - 14); face(RGB15(1, 1, 2), -w, 3, b + 30, w, 3, b + 30, w, 3, f - 20, -w, 3, f - 20);
-    int ty = y1 - 30; u16 tl = brake ? RGB15(31, 6, 4) : RGB15(17, 2, 2), hl = RGB15(30, 31, 31);
-    for (int s = -1; s <= 1; s += 2) { int a = s * (w - 2), m = s * (type == 2 ? 40 : 58), n = s * 60; face(tl, a, ty, b - 1, m, ty + 4, b - 1, m, ty + 17, b, a, ty + 19, b); face(hl, s * (w - 3), y1 - 34, f - 14, n, y1 - 36, f - 13, n, y1 - 24, f - 18, s * (w - 3), y1 - 20, f - 19); }
-    face(RGB15(28, 28, 27), -26, y0 + 18, b - 2, 26, y0 + 18, b - 2, 26, y0 + 30, b - 1, -26, y0 + 30, b - 1); face(k, -70, y0 + 2, f - 11, 70, y0 + 2, f - 11, 62, y0 + 20, f - 13, -62, y0 + 20, f - 13);
-    if (bmw) for (int s = -1; s <= 1; s += 2) { int gh = suv ? 40 : 30, yb = y1 - 14 - gh; face(RGB15(20, 20, 21), s * 3, yb, f - 9, s * 43, yb + 2, f - 9, s * 41, yb + gh, f - 18, s * 3, yb + gh, f - 18); face(k, s * 6, yb + 3, f - 7, s * 39, yb + 5, f - 7, s * 38, yb + gh - 3, f - 16, s * 6, yb + gh - 3, f - 16); } // twin-kidney grille
-    else { face(RGB15(20, 20, 21), -56, y1 - 46, f - 9, 56, y1 - 46, f - 9, 40, y1 - 14, f - 18, -40, y1 - 14, f - 18); face(k, -51, y1 - 43, f - 7, 51, y1 - 43, f - 7, 37, y1 - 17, f - 16, -37, y1 - 17, f - 16); }
-    if (pol) { bool a = frames & 8; int lz = (rf + rb) / 2 + 12; for (int i = 0; i < 8; i++) if (i & 1) { int x = -w + 8 + i * (w - 8) / 4; face(blue, x, y1 - 11, b + 4, x + (w - 8) / 4, y1 - 11, b + 4, x + (w - 8) / 4, y1 - 2, b + 5, x, y1 - 2, b + 5); }
-        for (int s = -1; s <= 1; s += 2) { bool on = flash && (s < 0) == a; u16 q = s < 0 ? (on ? RGB15(31, 6, 5) : RGB15(19, 3, 3)) : (on ? RGB15(9, 15, 31) : RGB15(3, 6, 19)); int x0 = s < 0 ? -78 : 8, x1 = s < 0 ? -8 : 78, h0 = y2 + 3, h1 = y2 + 17; // blue over the kerb side, red over the driver when seen from behind
-            face(q, x0, h0, lz + 15, x1, h0, lz + 15, x1, h1, lz + 12, x0, h1, lz + 12); face(q, x0, h0, lz - 15, x1, h0, lz - 15, x1, h1, lz - 12, x0, h1, lz - 12); face(dim(q, 28), x0, h1, lz + 12, x1, h1, lz + 12, x1, h1, lz - 12, x0, h1, lz - 12); face(dim(q, 24), s * 78, h0, lz + 15, s * 78, h0, lz - 15, s * 78, h1, lz - 12, s * 78, h1, lz + 12); }
-        face(RGB15(29, 29, 29), -8, y2 + 3, lz - 16, 8, y2 + 3, lz - 16, 8, y2 + 18, lz - 13, -8, y2 + 18, lz - 13); }
-    glEnd();
-    if (pol) { u16 nb = RGB15(3, 6, 20); for (int s = -1; s <= 1; s += 2) { sideText("POLICE", s, s * (w + 1), y1 - 57, -4, 2, nb); if (bmw) sideText("HIGHWAY PATROL", s, s * (w + 1), y1 - 41, 0, 1, RGB15(20, 4, 4)); }
-        endText("POLICE", 1, y1 - 3, 6, f - 74, -70 * 100 / 100, 3, nb); endText("POLICE", -1, y0 + 34, 20, b - 3, 2, 2, nb); if (bmw) endText("HIGHWAY PATROL", -1, y1 - 44 + 30, 10, b, 5, 1, RGB15(20, 4, 4)); } }
+// Cars are Blender models baked to one 256x256 texture and a display list each (tools/art/blender, tools/art/pack_cars.py). Local space: 128 units per metre, +z forward.
+static const u8 *const carHi[5] = { car_530d_hi, car_x5_hi, car_sonata_hi, car_sonata_civ_hi, car_x5_civ_hi }, *const carLo[5] = { car_530d_lo, car_x5_lo, car_sonata_lo, car_sonata_civ_lo, car_x5_civ_lo };
+static void carBody(int type, u16 c, bool pol, bool brake, bool flash, bool far) {
+    int m = pol ? type : type == 1 ? 4 : 3, L = carDim[type].len >> 4, y2 = carDim[type].roof >> 3, lz = carDim[type].bar >> 3, w = carDim[type].wid >> 4;
+    if (!far) { glPolyFmt(POLY_ALPHA(14) | POLY_ID(40) | POLY_CULL_NONE | POLY_FOG); bind(-1); glBegin(GL_QUADS); glColor(0); for (int k = 0; k < 2; k++) { int e = k ? 6 : -10; VI(-w - e, 3, -L - e); VI(w + e, 3, -L - e); VI(w + e, 3, L + e); VI(-w - e, 3, L + e); } glEnd(); }
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_FOG); bind(T_CAR0 + m); glColor(c); glPushMatrix(); glScalef32(inttof32(1) / 8, inttof32(1) / 8, inttof32(1) / 8); glCallList(far ? carLo[m] : carHi[m]); glPopMatrix(1);
+    bool a = frames & 8; if (!brake && !pol) return; bind(-1); glBegin(GL_QUADS);
+    if (brake) for (int s = -1; s <= 1; s += 2) { int ty = type == 1 ? 126 : 108; face(RGB15(31, 5, 3), s * 62, ty, -L - 2, s * (w - 12), ty + 1, -L + 9, s * (w - 12), ty + 9, -L + 9, s * 62, ty + 8, -L - 2); }
+    if (pol) for (int s = -1; s <= 1; s++) { bool on = s && flash && (s < 0) == a; u16 q = !s ? RGB15(2, 2, 3) : s < 0 ? (on ? RGB15(31, 7, 6) : RGB15(20, 3, 3)) : (on ? RGB15(10, 17, 31) : RGB15(3, 7, 21)); int x0 = s < 0 ? -74 : s ? 17 : -17, x1 = s < 0 ? -17 : s ? 74 : 17, h0 = y2 + 1, h1 = y2 + 9;
+        face(q, x0, h0, lz + 16, x1, h0, lz + 16, x1, h1, lz + 14, x0, h1, lz + 14); face(q, x0, h0, lz - 16, x1, h0, lz - 16, x1, h1, lz - 14, x0, h1, lz - 14); face(dim(q, 27), x0, h1, lz + 14, x1, h1, lz + 14, x1, h1, lz - 14, x0, h1, lz - 14); if (s) face(dim(q, 22), s * 74, h0, lz + 16, s * 74, h0, lz - 16, s * 74, h1, lz - 14, s * 74, h1, lz + 14); }
+    glEnd(); }
 static const u16 paint[6] = { RGB15(29, 29, 29), RGB15(20, 5, 4), RGB15(15, 17, 19), RGB15(5, 9, 18), RGB15(5, 5, 6), RGB15(22, 20, 13) };
-static u16 haze(int r, int g, int b, int d) { int t = d * 26 / VIEW, hr = wet ? 19 : 20, hg = wet ? 21 : 25, hb = wet ? 23 : 30; return RGB15((r * (32 - t) + hr * t) >> 5, (g * (32 - t) + hg * t) >> 5, (b * (32 - t) + hb * t) >> 5); }
-static void drawPick(void) { // car selection turntable
-    glClearColor(3, 4, 7, 31); curTex = -2; const CarSpec *c = &specs[carSel]; glMatrixMode(GL_PROJECTION); glLoadIdentity(); gluPerspective(38, 256.f / 192, .06f, 2); glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE);
-    glTranslatef(0, -.012f, -.27f); glRotatef32i(degreesToAngle(14), inttof32(1), 0, 0); glRotatef32i((int)(swayT * 3400), 0, inttof32(1), 0);
-    bind(-1); glBegin(GL_QUADS); glColor(RGB15(7, 8, 10)); VI(-420, 0, -420); VI(420, 0, -420); VI(420, 0, 420); VI(-420, 0, 420); glEnd(); carBody(carSel, RGB15(30, 30, 31), true, false, true);
-    begin2D(); ctext3(8, c->name, CW, 2); ctext3(30, c->role, CY, 1); panel(0, 170, 256, 188, 22, RGB15(1, 2, 5)); ctext3(174, c->spec, RGB15(24, 25, 26), 1); }
+static inline u16 haze(int r, int g, int b, int d) { return RGB15(r, g, b); } // distance haze comes from the hardware fog
+static bool turnOK;
+static void drawPick(void) { // pre-rendered turntable, one new frame every eighth tick, uploaded while the old one is still on show
+    static const u8 *const td[3] = { turn_530d, turn_x5, turn_sonata }; static const int *const ta[3] = { turn_530d_at, turn_x5_at, turn_sonata_at }; static const u8 *const tp_[3] = { turn_530d_pal, turn_x5_pal, turn_sonata_pal };
+    static u8 buf[32768] ALIGN(4); static int cur = -1, slot; const CarSpec *c = &specs[carSel]; int f = (int)(swayT * 7.5f + 3) & 31, k = carSel * 32 + f;
+    if (k != cur || !turnOK) { turnOK = true; cur = k; slot ^= 1; swiDecompressLZSSWram(td[carSel] + ta[carSel][f], buf); DC_FlushRange(buf, sizeof buf); swiWaitForVBlank(); loadTex(T_TURN0 + slot, buf, tp_[carSel], 256, 256, 128, 0); }
+    glClearColor(1, 1, 2, 31); curTex = -2;
+    begin2D(); quad2(T_TURN0 + slot, 0, 38, 256, 166, 0, 0, 256, 128, RGB15(31, 31, 31)); ctext3(8, c->name, CW, 2); ctext3(30, c->role, CY, 1); panel(0, 170, 256, 188, 22, RGB15(1, 2, 5)); ctext3(174, c->spec, RGB15(24, 25, 26), 1); }
 static void drawPickBottom(void) { memcpy(fb, s_bench, sizeof fb); ctext(128, 4, "CHOOSE YOUR CAR", C_AMBER, false);
     for (int i = 0; i < 3; i++) button(20, 20 + i * 29, 236, 46 + i * 29, specs[i].name, i == carSel ? C_BLUE : C_DARK, true);
     text(20, 112, "DRIVING", C_GREY, false); button(76, 108, 156, 128, "ASSISTED", assist ? C_BLUE : C_DARK, false); button(156, 108, 236, 128, "SIMULATOR", assist ? C_DARK : C_BLUE, false);
     ctext(128, 132, assist ? "Holds the lane, helps with bends" : "No help: you control everything", C_GREY, false);
     button(20, 152, 120, 184, "BACK", C_DARK, true); button(128, 152, 236, 184, "DRIVE", C_DGREEN, true); }
-static void drawWorld(void) {
+ITCM_CODE ARM_CODE static void drawWorld(void) {
     float ys = sinf(car.yaw), yc = cosf(car.yaw), ex = car.x + yc * .36f, ez = car.z - ys * .36f; float roadY = rlerp(pS, 2); s32 ox = ex * SU, oz = ez * SU; int oy = roadY * SU + specs[carSel].eye;
     camP2 += (atanf(car.grade) - camP2) * .1f; glMatrixMode(GL_PROJECTION); glLoadIdentity(); gluPerspective(50, 256.f / 192, .014f, 7.9f); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
     glRotatef32i((int)(camRoll * 5215), 0, 0, inttof32(1)); glRotatef32i((int)((camPitch - camP2 + .02f + (crashT > 0 ? sinf(crashT * 60) * crashT * .04f : 0)) * 5215), inttof32(1), 0, 0);
-    bind(-1); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); glBegin(GL_QUADS); u16 hz = wet ? RGB15(19, 21, 23) : RGB15(20, 25, 30), up = wet ? RGB15(12, 14, 17) : RGB15(8, 16, 28); glColor(hz); VI(-30000, 0, 31500); VI(30000, 0, 31500); glColor(up); VI(30000, 15000, 31500); VI(-30000, 15000, 31500); glEnd();
+    static bool fogOn; if (!fogOn) { fogOn = true; glEnable(GL_FOG); glFogShift(6); glFogOffset(0x7E00); for (int i = 0; i < 32; i++) { float d = .45f / (1 - (.984375f + (i + 1) * .000488f) + .00001f); float q = 104 * (1 - expf(-(d - 30) / 120)); glFogDensity(i, i == 31 ? 112 : q < 0 ? 0 : (int)q); } }
+    if (wet) glFogColor(19, 20, 21, 31); else glFogColor(22, 25, 27, 31);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); bind(T_SKY); glColor(RGB15(31, 31, 31)); glBegin(GL_QUADS); { float y0 = fmodf(car.yaw, PI); if (y0 < 0) y0 += PI; for (int i = 0; i < 6; i++) for (int k = 0; k < 4; k++) { float an = ((i + (k == 1 || k == 2)) - 3) * .235f; UV(((y0 + an) / PI * 512), k < 2 ? 63 : 0); VI((int)(31500 * tanf(an)), k < 2 ? -1800 : 19500, 31500); } } glEnd(); // hills and cloud wrap round with the heading
     glRotatef32i((int)(car.yaw * 5215), 0, inttof32(1), 0);
-    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); bind(-1); static struct { int x, y, z, rx, rz; } P[VIEW + 3]; int i0 = pIdx > 1 ? pIdx - 2 : 0, n = VIEW + 3; if (i0 + n > RN) n = RN - i0;
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_FOG); bind(-1); static struct { int x, y, z, rx, rz; } P[VIEW + 3]; int i0 = pIdx > 1 ? pIdx - 2 : 0, n = VIEW + 3; if (i0 + n > RN) n = RN - i0;
     for (int i = 0; i < n; i++) { const Node *q = &road[i0 + i]; P[i].x = q->x - ox; P[i].y = q->y - oy; P[i].z = q->z - oz; P[i].rx = q->rx; P[i].rz = q->rz; }
 #define RP(i, lat, h) VI(P[i].x + (P[i].rx * (lat) >> 12), P[i].y + (h), P[i].z + (P[i].rz * (lat) >> 12))
 #define STRIP(a, b, h, c0, c1) do { glColor(c0); RP(i, a, h); RP(i, b, h); glColor(c1); RP(i + 1, b, h); RP(i + 1, a, h); } while (0)
-    glBegin(GL_QUADS); // ground, tarmac, paint
-    for (int i = n - 2; i >= 0; i--) { int id = i0 + i, z = road[id].zone, d = i; int e = (id & 1) * 1; int gr = z == Z_110 ? 17 : 12, gg = z == Z_110 ? 17 : 17, gb = 7; u16 c0 = haze(gr - e, gg - e, gb, d), c1 = haze(gr - e, gg - e, gb, d + 1);
-        STRIP(-90 * SU, -5 * SU, -14, c0, c1); STRIP(5 * SU, 90 * SU, -14, c0, c1); int a = wet ? 7 : 11; c0 = haze(a, a, a + 1, d); c1 = haze(a, a, a + 1, d + 1); STRIP(-5 * SU, 5 * SU, -6, c0, c1); }
+#define TSTRIP(a, b, h, u0, u1, v) do { UV(u0, v); RP(i, a, h); UV(u1, v); RP(i, b, h); UV(u1, (v) + 64); RP(i + 1, b, h); UV(u0, (v) + 64); RP(i + 1, a, h); } while (0)
+    for (int t = 0; t < 3; t++) { bind(t == 2 ? T_ROAD : t ? T_DRY : T_GRASS); glBegin(GL_QUADS); glColor(wet ? RGB15(19, 20, 21) : RGB15(30, 30, 30)); // ground and tarmac
+        for (int i = n - 2; i >= 0; i--) { int id = i0 + i, z = road[id].zone; if (t == 2) { TSTRIP(-5 * SU, 5 * SU, -6, 0, 128, (id & 1) * 64); continue; } if ((z == Z_110) != t) continue; TSTRIP(-14 * SU, -5 * SU, -14, 0, 72, 0); TSTRIP(5 * SU, 14 * SU, -14, 0, 72, 0); TSTRIP(-90 * SU, -14 * SU, -14, 0, 608, 0); TSTRIP(14 * SU, 90 * SU, -14, 0, 608, 0); } glEnd(); }
+    bind(-1); glBegin(GL_QUADS); // paint, kerbs and footpaths
+    for (int i = n - 2; i >= 0; i--) { int z = road[i0 + i].zone; if (z == Z_110 || z == Z_80 || i > 18) continue; for (int g = -1; g < 2; g += 2) { u16 k = RGB15(21, 21, 20), k2 = RGB15(16, 16, 15), f = RGB15(23, 22, 20); int a = g * 5 * SU, b = a + g * 30; glColor(k2); RP(i, a, -6); RP(i + 1, a, -6); RP(i + 1, a, 8); RP(i, a, 8); STRIP(a, b, 8, k, k); if (i < 14) STRIP(g * 8 * SU, g * 1210, -8, f, f); } }
     for (int i = n - 2; i >= 0; i--) { int id = i0 + i, z = road[id].zone; u16 w = haze(27, 27, 26, i); STRIP(-456, -442, i > 14 ? 6 : 0, w, w); STRIP(442, 456, i > 14 ? 6 : 0, w, w); if (id & 1 || fabsf(road[id].k) > .007f) STRIP(-8, 8, i > 14 ? 6 : 0, w, w); if (z == Z_SCHOOL && (id & 7) == 4) { u16 y = haze(19, 7, 6, i); STRIP(-380, -70, 1, y, y); } }
     if (spikesOK && !spiked) { int i = (int)(spikeS / RS) - i0; if (i >= 0 && i < n - 1) STRIP(-440, 100, 8, RGB15(28, 26, 4), RGB15(6, 6, 6)); }
     glEnd();
     // roadside
-    for (int i = n - 2; i >= 1; i--) { const Node *q = &road[i0 + i]; int o = q->obj, sh = 30 - i * 14 / VIEW;
-        if (o & 3) { bind(T_TREE); glColor(RGB15(sh, sh, sh)); glBegin(GL_QUADS); for (int s = 0; s < 2; s++) if (o & (1 << s)) { int l = (s ? 1 : -1) * (12 + (i0 + i) * 7 % 9) * SU, w = 3 * SU, h = (6 + (i0 + i) * 5 % 3) * SU, cx = P[i].x + (P[i].rx * l >> 12), cz = P[i].z + (P[i].rz * l >> 12), dx = yc * w, dz = -ys * w; UV(0, 64); VI(cx - dx, P[i].y - 16, cz - dz); UV(64, 64); VI(cx + dx, P[i].y - 16, cz + dz); UV(64, 0); VI(cx + dx, P[i].y + h, cz + dz); UV(0, 0); VI(cx - dx, P[i].y + h, cz - dz); } glEnd(); }
-        if (o & 12) { bind(-1); glBegin(GL_QUADS); for (int s = 0; s < 2; s++) if (o & (4 << s)) { int g = s ? 1 : -1, a = g * 13 * SU, b = g * 21 * SU, h = (i0 + i) % 5 == 0 ? 6 * SU : 7 * SU / 2, t = (i0 + i) % 4; int r = 20 + t, gg = 15 + t * 2, bb = 12 + t * 2;
-                glColor(haze(r - 4, gg - 4, bb - 3, i)); RP(i, a, -16); RP(i, b, -16); RP(i, b, h); RP(i, a, h); glColor(haze(r, gg, bb, i)); RP(i, a, -16); RP(i + 1, a, -16); RP(i + 1, a, h); RP(i, a, h);
-                glColor(haze(5, 7, 10, i)); for (int k = 0; k < 2; k++) { int y = k ? h * 5 / 8 : SU / 2; if (k && h < 5 * SU) break; RP(i, a + g * SU * 2, y); RP(i, a + g * SU * 6, y); RP(i, a + g * SU * 6, y + SU); RP(i, a + g * SU * 2, y + SU); }
-                glColor(haze(13, 7, 6, i)); RP(i, a - g * 40, h); RP(i, b, h); RP(i + 1, b, h + SU); RP(i + 1, a - g * 40, h + SU); } glEnd(); }
+    for (int i = n - 2; i >= 1; i--) { const Node *q = &road[i0 + i]; int o = q->obj;
+        if (o & 3) { int id = i0 + i, kd = id * 5 % 3; bind(T_TREE0 + kd); glColor(wet ? RGB15(20, 21, 22) : RGB15(31, 31, 31)); glBegin(GL_QUADS); for (int s = 0; s < 2; s++) if (o & (1 << s)) { int l = (s ? 1 : -1) * (12 + id * 7 % 9) * SU, h = (8 + id * 5 % 5) * SU, w = h / 2, cx = P[i].x + (P[i].rx * l >> 12), cz = P[i].z + (P[i].rz * l >> 12), dx = yc * w, dz = -ys * w, u0 = id & 8 ? 128 : 0, u1 = 128 - u0; UV(u0, 128); VI(cx - dx, P[i].y - 24, cz - dz); UV(u1, 128); VI(cx + dx, P[i].y - 24, cz + dz); UV(u1, 0); VI(cx + dx, P[i].y + h, cz + dz); UV(u0, 0); VI(cx - dx, P[i].y + h, cz - dz); } glEnd(); }
+        if (o & 12) for (int s = 0; s < 2; s++) if (o & (4 << s)) { // houses and shops: textured front and roof, plain near end
+            int id = i0 + i, g = s ? 1 : -1, kd = id / 3 * 5 % 7 == 0 ? 3 : (id / 3 * 2 + s) % 3, a = g * 13 * SU, fx = P[i + 1].x - P[i].x, fz = P[i + 1].z - P[i].z, uN = g > 0 ? 256 : 0, uF = 256 - uN, ea = kd == 3 ? 640 : 346, ve = kd == 3 ? 0 : 30; static const u8 inset[3] = { 86, 6, 86 };
+            static const u16 wc[4] = { RGB15(17, 10, 8), RGB15(23, 20, 16), RGB15(26, 25, 23), RGB15(24, 24, 23) }, rc[3] = { RGB15(16, 9, 7), RGB15(8, 9, 10), RGB15(11, 12, 13) };
+#define HP(al, lat, h) VI(P[i].x + (fx * (al) >> 8) + (P[i].rx * (lat) >> 12), P[i].y + (h), P[i].z + (fz * (al) >> 8) + (P[i].rz * (lat) >> 12))
+            bind(T_HOUSE0 + kd); glColor(wet ? RGB15(20, 21, 22) : g > 0 ? RGB15(31, 31, 31) : RGB15(27, 27, 28)); glBegin(GL_QUADS); UV(uN, 64); HP(-85, a, -16); UV(uF, 64); HP(341, a, -16); UV(uF, ve); HP(341, a, ea); UV(uN, ve); HP(-85, a, ea);
+            if (kd < 3) { UV(uN, 30); HP(-85, a - g * 58, 340); UV(uF, 30); HP(341, a - g * 58, 340); UV(uF, 4); HP(341, a + g * 448, 602); UV(uN, 4); HP(-85, a + g * 448, 602); } glEnd();
+            bind(-1); glBegin(GL_QUADS); glColor(wet ? dim(wc[kd], 21) : wc[kd]); int e = kd == 3 ? 625 : 346; HP(-64, a, -16); HP(-64, a + g * 896, -16); HP(-64, a + g * 896, e); HP(-64, a, e); if (kd < 3) { glColor(kd == 1 ? RGB15(24, 24, 23) : wet ? dim(rc[kd], 21) : rc[kd]); HP(-78, a - g * 58, 340); HP(-78, a + g * 954, 340); HP(-78 + inset[kd], a + g * 448, 602); HP(-78 + inset[kd], a + g * 448, 602); } glEnd(); }
         if (o & 32) { bind(-1); glBegin(GL_QUADS); glColor(haze(12, 10, 8, i)); int l = -9 * SU; RP(i, l - 14, 0); RP(i, l + 14, 0); RP(i, l + 14, 7 * SU); RP(i, l - 14, 7 * SU); RP(i, l - 110, 6 * SU); RP(i, l + 110, 6 * SU); RP(i, l + 110, 6 * SU + 16); RP(i, l - 110, 6 * SU + 16); glEnd(); }
         if (o & 16) { bind(-1); glBegin(GL_QUADS); int l = -7 * SU; glColor(RGB15(14, 14, 14)); RP(i, l - 5, 0); RP(i, l + 5, 0); RP(i, l + 5, 230); RP(i, l - 5, 230); glColor(RGB15(27, 4, 3)); RP(i, l - 62, 230); RP(i, l + 62, 230); RP(i, l + 62, 370); RP(i, l - 62, 370); glColor(RGB15(30, 30, 30)); for (int k = 0; k < 1; k++) { int e = -4; VI(P[i].x + (P[i].rx * (l - 50) >> 12) - (int)(ys * -e), P[i].y + 242, P[i].z + (P[i].rz * (l - 50) >> 12) - 6); VI(P[i].x + (P[i].rx * (l + 50) >> 12), P[i].y + 242, P[i].z + (P[i].rz * (l + 50) >> 12) - 6); VI(P[i].x + (P[i].rx * (l + 50) >> 12), P[i].y + 358, P[i].z + (P[i].rz * (l + 50) >> 12) - 6); VI(P[i].x + (P[i].rx * (l - 50) >> 12), P[i].y + 358, P[i].z + (P[i].rz * (l - 50) >> 12) - 6); } glEnd();
             char b[4]; snprintf(b, 4, "%d", limitOf[q->zone]); bind(T_FONT); glColor(RGB15(1, 1, 1)); int w = tw3(b, 1), u0 = l - w * 3; glBegin(GL_QUADS); for (char *s = b; *s; s++) { int c = *s - 32, cw = fs_w[c], u = c % 16 * 16, v = c / 16 * 10, u1 = u0 + cw * 6;
 #define SV(L, H) VI(P[i].x + (P[i].rx * (L) >> 12), P[i].y + (H), P[i].z + (P[i].rz * (L) >> 12) - 12)
                 UV(u, v + 10); SV(u0, 262); UV(u + cw, v + 10); SV(u1, 262); UV(u + cw, v); SV(u1, 340); UV(u, v); SV(u0, 340); u0 = u1; } glEnd(); } }
     for (int i = 0; i <= NC; i++) { Car *c = i < NC ? &tr_[i] : &bad_; if (!c->on || c->s < pS - 20 || c->s > pS + 215) continue; float h = rlerp(c->s, 3) + (c->dir < 0 ? PI : 0), ch = cosf(rlerp(c->s, 3)), sh = sinf(rlerp(c->s, 3)); glPushMatrix();
-        glTranslatef32((int)((rlerp(c->s, 0) + ch * c->lat) * SU) - ox, (int)(rlerp(c->s, 2) * SU) - oy, -((int)((rlerp(c->s, 1) - sh * c->lat) * SU) - oz)); glRotatef32i((int)(-h * 5215), 0, inttof32(1), 0); carBody(c->kind ? 2 : c->col == 2 || c->col == 5 ? 1 : 2, paint[c->col], false, c->kind ? spiked : c->v < limitAt(c->s) / 3.6f * .8f, false); glPopMatrix(1); }
+        glTranslatef32((int)((rlerp(c->s, 0) + ch * c->lat) * SU) - ox, (int)(rlerp(c->s, 2) * SU) - oy, -((int)((rlerp(c->s, 1) - sh * c->lat) * SU) - oz)); glRotatef32i((int)(-h * 5215), 0, inttof32(1), 0); carBody(c->kind ? 2 : c->col == 2 || c->col == 5 ? 1 : 2, paint[c->col], false, c->kind ? spiked : c->v < limitAt(c->s) / 3.6f * .8f, false, fabsf(c->s - pS) > 38); glPopMatrix(1); }
 }
 static void drawCockpit(void) {
     char b[48]; begin2D(); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); int j = (int)(camPitch * 300);
-    // bonnet, seen from the right-hand seat
-    bind(-1); z2d += 4; glBegin(GL_QUADS); glColor(RGB15(27, 27, 28)); V2(-6, 136 + j); V2(150, 136 + j); glColor(RGB15(20, 21, 22)); V2(120, 121 + j); V2(16, 121 + j); glEnd(); if (lights) { bool a = frames & 8; glPolyFmt(POLY_ALPHA(7) | POLY_ID(9) | POLY_CULL_NONE); quad2(-1, a ? 0 : 70, 122 + j, a ? 70 : 140, 136 + j, 0, 0, 0, 0, a ? RGB15(4, 10, 31) : RGB15(31, 4, 3)); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); }
     if (wet) { glPolyFmt(POLY_ALPHA(9) | POLY_ID(11) | POLY_CULL_NONE); for (int i = 0; i < 14; i++) { int x = (i * 71 + frames * 3) % 256, y = (i * 47 + frames * (5 + i % 4)) % 125; quad2(-1, x, y, x + .8f, y + 6, 0, 0, 0, 0, RGB15(26, 28, 31)); } glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); float a = sinf(dT * 3.2f) * 1.15f; bind(-1); glColor(RGB15(2, 2, 2)); z2d += 4; glBegin(GL_QUADS); float s = sinf(a), c = cosf(a); V2(90 - c * 1.6f, 132 - s); V2(90 + c * 1.6f, 132 + s); V2(90 + s * 100 + c, 132 - c * 100 + s); V2(90 + s * 100 - c, 132 - c * 100 - s); glEnd(); }
-    quad2(T_G17, 0, 88, 256, 216, 0, 0, 256, 128, RGB15(31, 31, 31)); // cockpit shares the weapon texture slot
+    j = j < -3 ? -3 : j > 3 ? 3 : j; quad2(T_G17, 0, 66 + j, 256, 194 + j, 0, 0, 256, 128, wet ? RGB15(23, 24, 25) : RGB15(31, 31, 31)); // cockpit shares the weapon texture slot
+    if (lights) { bool a = frames & 8; glPolyFmt(POLY_ALPHA(6) | POLY_ID(9) | POLY_CULL_NONE); quad2(-1, a ? 0 : 72, 112 + j, a ? 72 : 150, 123 + j, 0, 0, 0, 0, a ? RGB15(4, 10, 31) : RGB15(31, 4, 3)); glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE); } // our own lights on the bonnet
     snprintf(b, sizeof b, "%d", (int)(fabsf(car.vx) * 3.6f)); text3(118 - tw3(b, 2), 139, b, CW, 2); text3(120, 147, "km/h", RGB15(18, 20, 22), 1); const char *gr = car.reverse ? "R" : "D"; snprintf(b, sizeof b, "%s%d", gr, car.reverse ? 1 : car.gear + 1); text3(150, 138, b, CY, 1);
     float rp = clampf(car.rpm / car.c->redline, 0, 1); quad2(-1, 88, 158, 168, 160, 0, 0, 0, 0, RGB15(5, 6, 8)); quad2(-1, 88, 158, 88 + 80 * rp, 160, 0, 0, 0, 0, car.rpm > car.c->redline * .88f ? CR : RGB15(10, 22, 30)); if (car.absOn) text3(88, 138, "ABS", CY, 1); if (car.escOn || car.tcOn) text3(150, 147, "ESC", (frames & 4) ? CY : CR, 1);
     // MDT screen

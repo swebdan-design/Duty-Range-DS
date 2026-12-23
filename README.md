@@ -30,7 +30,7 @@ Reload: drag the magazine out, drag a fresh one from the pouch to the magwell, t
 
 ## Build
 
-Needs [BlocksDS](https://blocksds.skylyrac.net): `make`. `make assets` also redraws the art (node, playwright, python3, numpy, pillow).
+Needs [BlocksDS](https://blocksds.skylyrac.net): `make`. `make assets` also redraws the art (node, playwright, python3, numpy, pillow). The cars, cockpit, trees, houses and range surfaces are Blender models built by script in `tools/art/blender` (`pip install bpy`): `export.py` renders a car's paint, low-poly mesh and turntable, `world.py` renders everything else, then `pack_cars.py` and `pack_world.py` turn the renders into DS data in `gfx/`.
 Tests: `tests/vehicle_test.c` checks the car physics, and `tests/play.py <mode> <weapon or car>` plays the ROM in py-desmume.
 
 Design notes and sources: [docs/DESIGN.md](docs/DESIGN.md). Sound credits: [assets/sfx/CREDITS.md](assets/sfx/CREDITS.md).

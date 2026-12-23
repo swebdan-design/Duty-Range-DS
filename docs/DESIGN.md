@@ -41,3 +41,10 @@ Invented for the game: the qualification course and pass mark, the risk meter's 
 
 ## Evidence locker
 On the menu press Up Up Down Down Left Right Left Right B A. It adds three unscored joke weapons and leaves the serious ones alone.
+
+## Graphics pipeline
+
+- Every car is a scripted Blender body. The livery was drawn by eye from photographs of real cars; no photograph is used in the game: [BMW 530d CLM221](https://commons.wikimedia.org/wiki/File:NSW_Police_-_Highway_Patrol;_BMW_530d_(CLM221).jpg), [530d](https://commons.wikimedia.org/wiki/File:NSW_Police_Car.jpg), [BMW X5](https://commons.wikimedia.org/wiki/File:NSW_Police_BMW_X5_xDrive.jpg). The Sonata's livery is a best guess, no usable photo was found. The crest is a stand-in, not the real badge.
+- In the world a car is one 256x256 texture and a display list: about 310 quads close up, 90 far away. The car picker shows 32 ray-traced frames, LZ compressed.
+- Textures are loaded per place (range, open lane and car park, road, car picker), so each one can use most of the 384 KB of texture memory.
+- Distance haze is the DS's hardware fog; sky, hills and cloud are a panorama that turns with the car's heading.
