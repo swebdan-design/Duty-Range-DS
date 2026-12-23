@@ -61,8 +61,9 @@ enum { M_QUAL, M_HOUSE, M_JUDGE, M_SPEED, M_RELOAD, M_LANE, M_DRIVE, M_COUNT };
 enum { PH_LOAD, PH_STANDBY, PH_LIVE, PH_AWAY };
 int state, mode, phase, stage, score, shots, hits, heads, penalties; float phT, clockT;
 static bool paused;
-static const char *modeName[] = { "QUALIFICATION", "SHOOT HOUSE", "JUDGEMENT", "SPEED 30", "RELOAD DRILL", "OPEN RANGE", "HIGHWAY PATROL" };
-static const char *modeInfo[] = { "30 rounds, pass 240", "Clear it room by room", "Shoot / don't shoot", "Pop-up targets", "Timed handling", "Walk the range and yard", "Pursuit simulator" };
+static const char *modeName[] = { "QUALIFICATION", "SHOOT HOUSE", "JUDGEMENT", "SPEED 30", "RELOAD DRILL", "PRACTICE RANGE", "HIGHWAY PATROL" };
+static const char *modeInfo[] = { "30 rounds, pass 240", "Clear it room by room", "Shoot / don't shoot", "30 sec of pop-ups", "Load it, fast", "Start here, no score", "Pursuit simulator" };
+static const u8 order[] = { M_LANE, M_RELOAD, M_QUAL, M_SPEED, M_JUDGE, M_HOUSE };      // easiest first
 static int best[3][M_COUNT];
 
 static const struct { u8 dist[2], n, time, load; const char *t; } quals[6] = {
@@ -198,6 +199,7 @@ static void trigger(void) {
     if (!W.chamber) { if (W.magIn) { W.locked = true; W.slide = 0; say(!D->pistol ? "BOLT LOCKED - RELOAD" : W.type == NANA ? "OUT OF FRUIT - RELOAD" : "SLIDE LOCKED - RELOAD", 2.5f, 0); if (mode == M_RELOAD) relStart = clockT; } }
 }
 static void doChallenge(void);
+static bool assist = true; static int menuPage, menuCur, helpPage; // assisted driving; front page / range page / help, and the D-pad cursor
 static int carSel; // which patrol car
 static const float YC[3] = { 3.2f, 7.4f, -4.6f };
 #define YCZ -13.f
@@ -552,7 +554,7 @@ static void drawTop(void) {
     } else if (state == RESULT) {
         panel(18, 14, 238, 178, 25, RGB15(1, 2, 4)); ctext3(20, modeName[mode], CY, mode == M_DRIVE ? 1 : 2); const char *v = 0; u16 vc = CG; int y = 50;
 #define ROW(l, ...) do { text3(34, y, l, CW, 1); snprintf(b, sizeof b, __VA_ARGS__); text3(222 - tw3(b, 1), y, b, CY, 1); y += 15; } while (0)
-        if (mode == M_DRIVE) { driveRows(y); v = outText(); vc = outOK() ? CG : CR; } else {
+        if (mode == M_DRIVE) { driveRows(38); v = outText(); vc = outOK() ? CG : CR; } else {
         ROW("Weapon", "%s", D->name);
         if (mode == M_RELOAD) { ROW("Average", "%.2f s", relN ? relSum / relN : 0); ROW("Fastest", "%.2f s", relBest); } else ROW("Score", mode == M_QUAL ? "%d / 300" : "%d", score);
         ROW("Rounds fired", "%d", shots); ROW("Hits", "%d  (%d%%)", hits, shots ? hits * 100 / shots : 0);
@@ -589,10 +591,10 @@ u32 frames;
 static u8 fb[256 * 192] __attribute__((aligned(32))); static int subBg, page;
 enum { C_BLACK = 1, C_WHITE, C_GREY, C_MID, C_DARK, C_AMBER, C_RED, C_GREEN, C_BLUE, C_NAVY, C_NAVYL, C_DRED, C_DGREEN, C_SILVER };
 static void rect(int x0, int y0, int x1, int y1, int c) { if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 256) x1 = 256; if (y1 > 192) y1 = 192; for (int y = y0; y < y1; y++) if (x1 > x0) memset(fb + y * 256 + x0, c, x1 - x0); }
-static void blit(const u8 *s, int w, int h, int x, int y) { for (int j = y < 0 ? -y : 0; j < h && y + j < 192; j++) { u8 *d = fb + (y + j) * 256; const u8 *q = s + j * w; for (int i = x < 0 ? -x : 0; i < w && x + i < 256; i++) if (q[i]) d[x + i] = q[i]; } }
+ITCM_CODE ARM_CODE static void blit(const u8 *s, int w, int h, int x, int y) { for (int j = y < 0 ? -y : 0; j < h && y + j < 192; j++) { u8 *d = fb + (y + j) * 256; const u8 *q = s + j * w; for (int i = x < 0 ? -x : 0; i < w && x + i < 256; i++) if (q[i]) d[x + i] = q[i]; } }
 #define SPR(n, N, x, y) blit(s_##n, S_##N##_W, S_##N##_H, x, y)
 static int tw(const char *s, bool big) { int w = 0; for (; *s; s++) w += (big ? fb_w : fs_w)[*s - 32]; return w; }
-static void text(int x, int y, const char *s, int c, bool big) { int h = big ? FB_H : FS_H; const u8 *bits = big ? fb_bits : fs_bits, *ws = big ? fb_w : fs_w;
+ITCM_CODE ARM_CODE static void text(int x, int y, const char *s, int c, bool big) { int h = big ? FB_H : FS_H; const u8 *bits = big ? fb_bits : fs_bits, *ws = big ? fb_w : fs_w;
     for (; *s; s++) { int k = *s - 32; for (int j = 0; j < h; j++) { int r = bits[(k * h + j) * 2] | bits[(k * h + j) * 2 + 1] << 8, yy = y + j; if (yy >= 0 && yy < 192) for (int i = 0; r; i++, r >>= 1) if ((r & 1) && x + i >= 0 && x + i < 256) fb[yy * 256 + x + i] = c; } x += ws[k]; } }
 static void ctext(int cx, int y, const char *s, int c, bool big) { text(cx - tw(s, big) / 2, y, s, c, big); }
 static void button(int x0, int y0, int x1, int y1, const char *s, int bg, bool big) { rect(x0, y0, x1, y1, C_BLACK); rect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, bg); ctext((x0 + x1) / 2, (y0 + y1) / 2 - (big ? 9 : 6), s, C_WHITE, big); }
@@ -629,11 +631,27 @@ static void drawAim(void) {
     if (mode == M_LANE) { button(4, 176, 92, 191, "TARGET NEARER", C_DARK, false); button(164, 176, 252, 191, "FARTHER", C_DARK, false); } if (mode == M_JUDGE || mode == M_HOUSE) button(4, 176, 92, 191, "CHALLENGE", C_DRED, false);
     button(98, 176, 158, 191, "WEAPON", C_NAVYL, false); if (nearCar()) { static const char *n[] = { "GET IN: BMW 530d", "GET IN: BMW X5", "GET IN: SONATA" }; button(60, 136, 196, 160, n[nearCar() - 1], C_BLUE, false); }
 }
+static void item(int y, int h, bool on, int bg) { rect(6, y, 250, y + h, on ? C_AMBER : C_BLACK); rect(8, y + 2, 248, y + h - 2, bg); }
 static void drawMenu(void) {
-    memcpy(fb, s_bench, sizeof fb); char b[40]; button(6, 4, 40, 32, "<", C_DARK, true); button(216, 4, 250, 32, ">", C_DARK, true); rect(42, 4, 214, 32, C_BLACK); rect(43, 5, 213, 31, wepSel >= GOLD ? C_DRED : C_NAVYL);
-    ctext(128, 6, defs[wepSel].name, C_WHITE, false); snprintf(b, sizeof b, wepSel >= GOLD ? "EVIDENCE LOCKER - unscored" : "%s, %d round magazine", defs[wepSel].cal, defs[wepSel].cap); ctext(128, 18, b, C_GREY, false);
-    for (int i = 0; i < M_COUNT; i++) { int y = 36 + i * 22; rect(6, y, 250, y + 20, C_BLACK); rect(7, y + 1, 249, y + 19, i == M_DRIVE ? C_NAVYL : C_NAVY); text(12, y + 4, modeName[i], C_WHITE, false); int bs = i == M_DRIVE ? best[0][i] : wepSel < GOLD ? best[wepSel][i] : 0;
-        if (bs && i != M_LANE) { if (i == M_RELOAD) snprintf(b, sizeof b, "best %d.%02ds", bs / 100, bs % 100); else snprintf(b, sizeof b, "best %d", bs); text(244 - tw(b, false), y + 4, b, C_AMBER, false); } else text(244 - tw(modeInfo[i], false), y + 4, modeInfo[i], C_GREY, false); }
+    memcpy(fb, s_bench, sizeof fb); char b[40];
+    if (menuPage == 0) {
+        static const char *n[] = { "SHOOTING RANGE", "HIGHWAY PATROL", "HOW TO PLAY" }, *d[] = { "Practise, reload, qualify", "Drive a patrol car, run a pursuit", "Controls for shooting and driving" };
+        for (int i = 0; i < 3; i++) { int y = 8 + i * 54; item(y, 48, i == menuCur, i == 2 ? C_DARK : C_NAVYL); text(18, y + 7, n[i], C_WHITE, true); text(18, y + 29, d[i], C_SILVER, false); text(232, y + 15, ">", C_AMBER, true); }
+        ctext(128, 175, "Touch one, or D-pad and A", C_GREY, false);
+    } else if (menuPage == 1) {
+        button(6, 4, 50, 32, "BACK", C_DARK, false); button(56, 4, 84, 32, "<", C_DARK, true); button(222, 4, 250, 32, ">", C_DARK, true); rect(86, 4, 220, 32, C_BLACK); rect(87, 5, 219, 31, wepSel >= GOLD ? C_DRED : C_MID);
+        ctext(153, 6, defs[wepSel].name, C_WHITE, false); if (wepSel >= GOLD) ctext(153, 18, "Locker: no score", C_SILVER, false); else { snprintf(b, sizeof b, "%s, %d rounds", defs[wepSel].cal, defs[wepSel].cap); ctext(153, 18, b, C_SILVER, false); }
+        for (int k = 0; k < 6; k++) { int i = order[k], y = 36 + k * 26; item(y, 24, k == menuCur, C_NAVYL); text(14, y + 6, modeName[i], C_WHITE, false); int bs = wepSel < GOLD ? best[wepSel][i] : 0; const char *v = modeInfo[i];
+            if (bs && i != M_LANE) { if (i == M_RELOAD) snprintf(b, sizeof b, "Best %d.%02ds", bs / 100, bs % 100); else snprintf(b, sizeof b, "Best %d", bs); v = b; } text(242 - tw(v, false), y + 6, v, v == b ? C_AMBER : C_SILVER, false); }
+    } else {
+        static const char *t[] = { "SHOOT", "RELOAD", "DRIVE" }, *l[3][8] = {
+            { "Hold the stylus down to aim", "L or R: fire", "D-pad (or A B X Y): walk", "SELECT: challenge / new target", "START: pause", "", "Practice Range: walk out the side", "door to reach the patrol cars" },
+            { "Tap WEAPON to look at the gun", "1. Drag the old magazine out", "2. Drag a fresh one up into it", "3. Pull the slide back, let go", "Then tap SIGHTS to aim again", "", "3+1 means 3 in the magazine and", "1 ready to fire" },
+            { "R: accelerate     L: brake", "D-pad or on-screen wheel: steer", "L again when stopped: reverse", "", "Follow the orange tip on screen", "Keep the RISK bar low", "END IT is a good result too", "Simulator mode turns help off" } };
+        for (int i = 0; i < 3; i++) button(6 + i * 82, 4, 86 + i * 82, 28, t[i], i == helpPage ? C_BLUE : C_DARK, false);
+        for (int i = 0; i < 8; i++) text(14, 38 + i * 14, l[helpPage][i], C_WHITE, false);
+        button(68, 160, 188, 186, "BACK", C_DARK, true);
+    }
 }
 static void drawPickBottom(void); static void drawDriveBottom(void); static const char *driveTip(int l);
 static void drawResult(void) {
@@ -665,13 +683,22 @@ static const char *driveTip(int l) {
 static volatile u32 vbl; static void onVbl(void) { vbl++; }
 static void step(void) {
     scanKeys(); u32 dn = keysDown(); rs += dn * 2654435761u + 1; if (!rs) rs = 1;
-    if (state == MENU && !lockerOpen && dn & ~KEY_TOUCH) { static const u16 code[10] = { KEY_UP, KEY_UP, KEY_DOWN, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_LEFT, KEY_RIGHT, KEY_B, KEY_A }; // you know the one
-        konami = dn & code[konami] ? konami + 1 : dn & KEY_UP ? 1 : 0; if (konami == 10) { lockerOpen = true; wepSel = GOLD; freshWeapon(false); SND(rackf, 127, 64); } }
-    if (state != PLAY) { swayT += DT; fov = 46; phT += DT; if (dn & KEY_TOUCH) { touchRead(&tp); int x = tp.px, y = tp.py;
-            if (state == TITLE) { state = MENU; SND(rackf, 110, 64); }
-            else if (state == MENU) { if (y < 34) { int n = lockerOpen ? NWEP : GOLD; wepSel = (wepSel + (x > 127 ? 1 : n - 1)) % n; freshWeapon(false); SND(rackb, 90, 64); } else for (int i = 0; i < M_COUNT; i++) if (in(x, y, 6, 36 + i * 22, 250, 57 + i * 22)) { SND(tick, 100, 64); if (i == M_DRIVE) state = CARPICK; else startMode(i); break; } }
-            else if (state == CARPICK) { SND(tick, 100, 64); for (int i = 0; i < 3; i++) if (in(x, y, 20, 36 + i * 36, 236, 66 + i * 36)) carSel = i; if (y > 150) { if (x < 124) state = MENU; else startDrive(); } }
-            else if (state == RESULT && phT > 1.2f && y > 148) { SND(tick, 100, 64); if (x < 128) { if (mode == M_DRIVE) startDrive(); else startMode(mode); } else state = MENU; } } }
+    if (state == MENU && menuPage == 0 && !lockerOpen && dn & ~KEY_TOUCH) { static const u16 code[10] = { KEY_UP, KEY_UP, KEY_DOWN, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_LEFT, KEY_RIGHT, KEY_B, KEY_A }; // you know the one
+        konami = dn & code[konami] ? konami + 1 : dn & KEY_UP ? 1 : 0; if (konami == 10) { lockerOpen = true; wepSel = GOLD; freshWeapon(false); SND(rackf, 127, 64); menuPage = 1; menuCur = 0; dn = 0; } }
+    if (state != PLAY) { swayT += DT; fov = 46; phT += DT; bool t = dn & KEY_TOUCH, ok = dn & (KEY_A | KEY_START), bk = dn & KEY_B; int x = -1, y = -1; if (t) { touchRead(&tp); x = tp.px; y = tp.py; }
+        int v = (dn & KEY_DOWN ? 1 : 0) - (dn & KEY_UP ? 1 : 0), h = (dn & KEY_RIGHT ? 1 : 0) - (dn & KEY_LEFT ? 1 : 0);
+        if (state == TITLE) { if (t || ok) { state = MENU; menuPage = menuCur = 0; SND(rackf, 110, 64); } }
+        else if (state == MENU && menuPage == 0) { int go = ok ? menuCur : -1; if (v) menuCur = (menuCur + v + 3) % 3, SND(tick, 80, 64); for (int i = 0; i < 3; i++) if (in(x, y, 6, 8 + i * 54, 250, 56 + i * 54)) go = i;
+            if (go >= 0) { SND(tick, 100, 64); if (go == 1) state = CARPICK; else { menuPage = go ? 2 : 1; menuCur = helpPage = 0; } } }
+        else if (state == MENU && menuPage == 1) { int go = ok ? menuCur : -1; if (v) menuCur = (menuCur + v + 6) % 6, SND(tick, 80, 64); if (t && y < 34 && x > 53) h = x > 153 ? 1 : -1;
+            for (int i = 0; i < 6; i++) if (in(x, y, 6, 36 + i * 26, 250, 61 + i * 26)) go = i;
+            if (bk || in(x, y, 0, 0, 53, 34)) { menuPage = menuCur = 0; SND(tick, 100, 64); }
+            else if (h) { int n = lockerOpen ? NWEP : GOLD; wepSel = (wepSel + h + n) % n; freshWeapon(false); SND(rackb, 90, 64); }
+            else if (go >= 0) { menuCur = go; SND(tick, 100, 64); startMode(order[go]); } }
+        else if (state == MENU) { if (h) helpPage = (helpPage + h + 3) % 3; if (t && y < 32) helpPage = x < 87 ? 0 : x < 169 ? 1 : 2; if (t || h) SND(tick, 100, 64); if (bk || ok || y > 154) { menuPage = 0; menuCur = 2; } }
+        else if (state == CARPICK) { if (v) carSel = (carSel + v + 3) % 3; for (int i = 0; i < 3; i++) if (in(x, y, 20, 20 + i * 29, 236, 48 + i * 29)) carSel = i; if (h) assist = !assist; if (in(x, y, 76, 106, 236, 130)) assist = x < 156; if (t || v || h) SND(tick, 100, 64);
+            if (bk || in(x, y, 0, 150, 124, 192)) { state = MENU; menuPage = 0; menuCur = 1; } else if (ok || y > 150) startDrive(); }
+        else if (state == RESULT && phT > 1.2f) { bool l = y > 148; if (ok || l && x < 128) { SND(tick, 100, 64); if (mode == M_DRIVE) startDrive(); else startMode(mode); } else if (bk || l) { SND(tick, 100, 64); state = MENU; if (mode == M_DRIVE) menuPage = 0, menuCur = 1; } } }
     else updatePlay();
 }
 int main(void) {

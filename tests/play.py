@@ -4,7 +4,7 @@ import sys,os,math,collections
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from ds import *
 what,wep=sys.argv[1],int(sys.argv[2]);d=DS(shots=(sys.argv[3] if len(sys.argv)>3 else 'shots')+f'/{what}{wep}')
-M=dict(qual=0,house=1,judge=2,speed=3,reload=4,lane=5,abuse=5,yard=5,drive=6,driveterm=6,drivekeys=6)[what];PLAY=2;RESULT=3;D={}
+M=dict(qual=0,house=1,judge=2,speed=3,reload=4,lane=5,abuse=5,yard=5,drive=6,driveterm=6,drivekeys=6,driveeasy=6,drivehard=6)[what];PLAY=2;RESULT=3;D={}
 FIRE=Keys.KEY_L
 def figs():
     r=[]
@@ -139,7 +139,7 @@ elif what=='yard': # out the back door, across the yard, into the car
     walk(0,-2.2);d.shot('door');walk(0,-5.6);d.shot('outside');walk(0,-9);d.aim_to(math.pi*3-.0,.02,200,.05) if False else None
     walk(-1,-14);d.shot('yard');walk(1.3,-13);d.run(5);d.shot('atcar');d.up();d.run(4);d.tap(128,144);d.run(10);d.shot('incar');assert d.u32('dPhase')==0 and d.f('pS')<20 and d.i('mode')==6;print('drove off from the yard')
 elif what.startswith('drive'):
-    NC=7;arrows=set();d.menu(6,0);d.run(5);d.tap(128,51+36*wep);d.run(30);d.shot('00_pick');d.run(60);d.shot('00_pick2');d.run(80);d.shot('00_pick3');d.tap(180,168);d.run(5);print('car',d.i('mode'),wep);d.shot('00_start');held=set();TR=lambda i,o:struct.unpack('<f',bytes(d.e.memory.unsigned[d.sym['tr_']+i*28+o+j] for j in range(4)))[0]
+    NC=7;arrows=set();keep=set();d.menu(6,0);d.run(5);d.tap(128,33+29*wep);d.tap(116 if what=='driveeasy' else 196,118);d.run(30);d.shot('00_pick');d.run(60);d.shot('00_pick2');d.run(80);d.shot('00_pick3');d.tap(180,168);d.run(5);print('car',d.i('mode'),wep);d.shot('00_start');held=set();TR=lambda i,o:struct.unpack('<f',bytes(d.e.memory.unsigned[d.sym['tr_']+i*28+o+j] for j in range(4)))[0]
     def ks(want):
         for k in list(held):
             if k not in want: d.e.input.keypad_rm_key(keymask(k));held.discard(k)
@@ -181,6 +181,18 @@ elif what.startswith('drive'):
         if ph==2:
             for n in range(NC):
                 if d.b('tr_',n*28) and struct.unpack('b',bytes([d.b('tr_',n*28+24)]))[0]>0 and -8<TR(n,4)-s<60: tl=.3   # give pulled-over motorists room
+        if what in('driveeasy','drivehard'):
+            hist.append((lat,vx,gap,bv,ph,s));L_,V_,G_,B_,P_,S_=hist[max(0,len(hist)-8)];want=L_-(-3.0 if P_==4 else -1.75)
+            if len(hist)>8: want+=(L_-hist[max(0,len(hist)-14)][0])*1.5
+            K_=set() if abs(want)<(1.0 if P_!=4 else .5) else {Keys.KEY_LEFT} if want>0 else {Keys.KEY_RIGHT}
+            if f%8==0: keep=K_
+            if abs(lat)>4.6 and f%16==0: print('   wide',round(f/60,1),'s',round(s),'lat',round(lat,1),'v',round(vx,1),'ph',ph,'k',round(node(i,28),4),'keys',sorted(keep),'in',round(d.f('steerIn'),1),'wheel',round(d.f('car',32),1),'yawerr',round(d.f('car',12)-node(i,24),2))
+            zl={0:60,1:40,2:80,3:110}[d.b('road',i*SZ+36)]/3.6
+            tv={0:zl*1.15,1:B_+(G_-28)*.3,2:max(1,min(B_+(G_-55)*.35,zl*1.5+5)),3:zl*.85,4:max(0,(G_-14)*.4)}[P_]
+            ks(keep|({Keys.KEY_R} if V_<tv else {Keys.KEY_L} if V_>tv+2.5 else set()));d.run(2);f+=2
+            for t in(600,2400,4000):
+                if f==t: d.shot(f't{t}')
+            continue
         tx=X+math.cos(h)*tl;tz=Z-math.sin(h)*tl;cx,cz,yaw=d.f('car',4),d.f('car',8),d.f('car',12)
         a=math.atan2(tx-cx,tz-cz)-yaw;a=(a+math.pi)%(2*math.pi)-math.pi;L=math.hypot(tx-cx,tz-cz)
         delta=math.atan(2*2.97*math.sin(a)/L)*(1+.0024*vx*vx/2.97);steer(max(-6,min(6,delta*14.5)))

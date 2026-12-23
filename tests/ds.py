@@ -48,5 +48,7 @@ class DS:
         if wep>=3:
             for k in 'UP UP DOWN DOWN LEFT RIGHT LEFT RIGHT B A'.split(): s.key(getattr(Keys,'KEY_'+k))
             wep-=3
+        elif mode==6: s.shot('00_menu');s.tap(120,86);return
+        else: s.tap(120,32)
         for _ in range(wep): s.tap(232,18)
-        s.shot('00_menu');s.tap(120,46+22*mode)
+        s.shot('00_menu');s.tap(120,48+26*[2,5,4,3,1,0][mode])

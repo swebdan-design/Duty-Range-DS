@@ -47,7 +47,7 @@ static void vehStep(Vehicle *v, float dt, float thr, float brk) {
         if (v->gear < 7 && wrpm > up) { v->gear++; v->shiftT = .22f; }
         else if (v->gear > 0 && wrpm < dn && wrpm * gearR[v->gear - 1] / gearR[v->gear] < up - 250) { v->gear--; v->shiftT = .16f; }
     } else v->gear = 0;
-    float drive = engTorque(c_, v->rpm) * v->thr * tr * ratio * .90f / c_->rw * (v->shiftT > 0 ? .35f : 1); if (v->rpm > c_->redline || sp > c_->vmax) drive = 0;   // rev and road-speed limiters
+    float drive = engTorque(c_, v->rpm) * v->thr * tr * ratio * .90f / c_->rw * (v->shiftT > 0 ? .35f : 1); if (v->rpm > c_->redline || sp > (v->reverse ? 8 : c_->vmax)) drive = 0;   // rev and road-speed limiters
     if (v->thr < .05f && sp > 2) drive = -260 - 26 * ratio;                      // engine braking
     if (v->thr < .05f && sp < 1.8f && v->brk < .05f) drive = 900;              // creep
     if (v->reverse) drive = -drive;
