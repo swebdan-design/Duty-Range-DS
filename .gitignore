@@ -1,0 +1,4 @@
+build/
+*.nds
+!dist/*.nds
+__pycache__/
